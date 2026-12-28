@@ -1,6 +1,6 @@
 import ctypes
 import numpy as np
-from PIL import ImageGrab, Image
+import mss
 import time
 import sys
 import os
@@ -11,9 +11,12 @@ import keyboard
 gdi32 = ctypes.WinDLL('gdi32')
 user32 = ctypes.windll.user32
 
+# Fast screen capture with mss
+sct = mss.MSS()
+
 # Configuration
-REFRESH_RATE = 0.0001  # Screen analysis interval (seconds)
-SMOOTHING = 0.3       # Transition speed (0.05-0.9) - lower = smoother
+REFRESH_RATE = 0.01  # Screen analysis interval (seconds) - 100Hz max realistic
+SMOOTHING = 0.5       # Transition speed (0.05-0.9) - lower = smoother
 ANALYSIS_RESOLUTION = (384, 216)  # Downscale for performance
 
 # Luma thresholds and corresponding gamma/contrast/brightness values
@@ -124,9 +127,8 @@ def apply_settings(gamma, contrast, brightness=1.0):
         print(f"Error applying display settings: {e}")
         return False
 
-def calculate_luma(image):
-    """Calculate luma using equal channel weighting"""
-    img_array = np.array(image)
+def calculate_luma(img_array):
+    """Calculate luma using equal channel weighting from numpy array"""
     r_channel = img_array[:, :, 0] / 255.0
     g_channel = img_array[:, :, 1] / 255.0
     b_channel = img_array[:, :, 2] / 255.0
@@ -185,13 +187,28 @@ def main():
         print(f"Analysis: Full screen every {REFRESH_RATE*1000:.0f}ms")
         print(f"Smoothing: {SMOOTHING} (lower = smoother transitions)\n")
         
+        frame_count = 0
+        print_every = 10  # Only print every N frames to reduce I/O overhead
+        
         while running:
-            # Capture screen (ImageGrab.grab() without bbox captures primary monitor)
-            full_screen = ImageGrab.grab().convert('RGB')
-            analysis_screen = full_screen.resize(ANALYSIS_RESOLUTION, Image.LANCZOS)
+            # Ultra-fast capture: mss directly to numpy, no PIL
+            monitor = sct.monitors[1]  # Primary monitor
+            screenshot = sct.grab(monitor)
+            # Convert BGRA to RGB numpy array directly
+            img = np.array(screenshot)
+            img = img[:, :, :3]  # Drop alpha channel (BGRA -> BGR)
+            img = img[:, :, ::-1]  # BGR -> RGB
+            
+            # Fast numpy downsampling (stride instead of PIL resize)
+            h, w = img.shape[:2]
+            target_h, target_w = ANALYSIS_RESOLUTION
+            # Calculate stride for downsampling
+            stride_h = max(1, h // target_h)
+            stride_w = max(1, w // target_w)
+            downsampled = img[::stride_h, ::stride_w]
             
             # Calculate luma
-            luma = calculate_luma(analysis_screen)
+            luma = calculate_luma(downsampled)
             
             # Get target settings based on luma
             target_gamma, target_contrast, target_brightness = get_target_settings(luma)
@@ -204,9 +221,11 @@ def main():
             # Apply settings
             apply_settings(current_gamma, current_contrast, current_brightness)
             
-            # Display
-            luma_255 = luma * 255
-            print(f"\rLuma: {luma_255:.0f}      Adjusted: γ{current_gamma:.2f} C{current_contrast:.2f} B{current_brightness:.2f}", end="", flush=True)
+            # Display only every N frames to reduce I/O overhead
+            frame_count += 1
+            if frame_count % print_every == 0:
+                luma_255 = luma * 255
+                print(f"\rLuma: {luma_255:.0f}      Adjusted: γ{current_gamma:.2f} C{current_contrast:.2f} B{current_brightness:.2f}", end="", flush=True)
             
             time.sleep(REFRESH_RATE)
             

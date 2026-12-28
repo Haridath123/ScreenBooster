@@ -23,15 +23,16 @@ def build():
     cmd = [
         "pyinstaller",
         "--onefile",
-        "--name=ScreenBooster",
+        "--name=ScreenBooster-v2.4.3",
         "--console",
+        "--hidden-import=mss",
         "simple_luma_booster.py"
     ]
     
     try:
         result = subprocess.run(cmd, check=True)
         print("\n✅ Build successful!")
-        print("📦 EXE location: dist/ScreenBooster.exe")
+        print("📦 EXE location: dist/ScreenBooster-v2.4.3.exe")
         return True
     except subprocess.CalledProcessError as e:
         print(f"\n❌ Build failed: {e}")
