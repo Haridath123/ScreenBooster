@@ -33,6 +33,29 @@ SMOOTHING = 0.5       # Transition speed (0.05-0.9) - lower = smoother
 ANALYSIS_RESOLUTION = (384, 216)  # Downscale for performance
 SHOW_HISTOGRAM = True  # Enable/disable luminance histogram display
 
+# Manual mode presets (1-0 keys)
+MANUAL_PRESETS = {
+    '1': {'gamma': 1.0, 'brightness': 1.0, 'contrast': 1.0},    # Default
+    '2': {'gamma': 1.2, 'brightness': 1.0, 'contrast': 1.1},    # Slight boost
+    '3': {'gamma': 1.4, 'brightness': 1.0, 'contrast': 1.2},    # Moderate boost
+    '4': {'gamma': 1.6, 'brightness': 1.0, 'contrast': 1.3},    # High boost
+    '5': {'gamma': 1.8, 'brightness': 1.0, 'contrast': 1.4},    # Very high boost
+    '6': {'gamma': 2.0, 'brightness': 1.0, 'contrast': 1.5},    # Extreme boost
+    '7': {'gamma': 2.2, 'brightness': 1.0, 'contrast': 1.6},    # Maximum boost
+    '8': {'gamma': 2.4, 'brightness': 1.0, 'contrast': 1.7},    # Ultra boost
+    '9': {'gamma': 2.6, 'brightness': 1.0, 'contrast': 1.8},    # Maximum ultra boost
+    '0': {'gamma': 2.8, 'brightness': 1.0, 'contrast': 1.9},    # Extreme dark mode
+}
+
+# Manual mode adjustment step sizes
+ADJUSTMENT_STEP = 0.05  # Amount to change per keypress
+MIN_GAMMA = 0.5
+MAX_GAMMA = 3.0
+MIN_BRIGHTNESS = 0.5
+MAX_BRIGHTNESS = 1.5
+MIN_CONTRAST = 0.5
+MAX_CONTRAST = 2.0
+
 # Luma thresholds and corresponding gamma/contrast/brightness values
 # luma ≥ 100/255 (0.392): no boost
 # 70/255 ≤ luma < 100/255: gamma 1.4, brightness 1, contrast 1.1
@@ -60,7 +83,7 @@ running = True
 
 # Histogram state
 histogram_running = False
-histogram_thread = None
+histogram_thread = None  # Will be initialized when needed
 
 def check_admin_privileges():
     """Check if running with administrator privileges"""
@@ -180,6 +203,107 @@ def cleanup():
 def signal_handler(sig, frame):
     cleanup()
     sys.exit(0)
+
+# Manual mode functions
+def apply_preset(preset_key):
+    """Apply a preset from MANUAL_PRESETS"""
+    global current_gamma, current_brightness, current_contrast
+    if preset_key in MANUAL_PRESETS:
+        preset = MANUAL_PRESETS[preset_key]
+        current_gamma = preset['gamma']
+        current_brightness = preset['brightness']
+        current_contrast = preset['contrast']
+        apply_settings(current_gamma, current_contrast, current_brightness)
+        print(f"\nPreset {preset_key}: γ={current_gamma:.2f} B={current_brightness:.2f} C={current_contrast:.2f}")
+        return True
+    return False
+
+def adjust_value(value, increase, min_val, max_val, step):
+    """Adjust a value within bounds"""
+    if increase:
+        return min(value + step, max_val)
+    else:
+        return max(value - step, min_val)
+
+def manual_mode():
+    """Manual mode with keyboard controls"""
+    global current_gamma, current_brightness, current_contrast, running, histogram_running, histogram_thread
+    
+    # Force histogram on for manual mode
+    if HISTOGRAM_AVAILABLE and (histogram_thread is None or not histogram_thread.is_alive()):
+        print("Starting histogram display...")
+        histogram_thread = threading.Thread(target=histogram_display, daemon=True)
+        histogram_thread.start()
+        time.sleep(0.5)
+    
+    print("\n" + "="*60)
+    print("MANUAL MODE")
+    print("="*60)
+    print("\nControls:")
+    print("  1-0: Select preset")
+    print("  b:   Increase brightness")
+    print("  Alt+b: Decrease brightness")
+    print("  g:   Increase gamma")
+    print("  Alt+g: Decrease gamma")
+    print("  c:   Increase contrast")
+    print("  Alt+c: Decrease contrast")
+    print("  Ctrl+C: Exit")
+    print("\nPresets:")
+    for key, preset in MANUAL_PRESETS.items():
+        print(f"  {key}: γ={preset['gamma']:.1f} B={preset['brightness']:.1f} C={preset['contrast']:.1f}")
+    print("="*60 + "\n")
+    
+    # Apply default preset
+    apply_preset('1')
+    
+    # Setup keyboard hooks
+    def on_key_press(event):
+        global current_gamma, current_brightness, current_contrast
+        
+        # Check for Alt key
+        alt_pressed = keyboard.is_pressed('alt')
+        
+        # Preset keys (1-0)
+        if event.name in MANUAL_PRESETS:
+            apply_preset(event.name)
+        
+        # Brightness controls
+        elif event.name == 'b':
+            if alt_pressed:
+                current_brightness = adjust_value(current_brightness, False, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
+            else:
+                current_brightness = adjust_value(current_brightness, True, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
+            apply_settings(current_gamma, current_contrast, current_brightness)
+            print(f"\rBrightness: {current_brightness:.2f} (g: gamma, c: contrast)    ", end="", flush=True)
+        
+        # Gamma controls
+        elif event.name == 'g':
+            if alt_pressed:
+                current_gamma = adjust_value(current_gamma, False, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
+            else:
+                current_gamma = adjust_value(current_gamma, True, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
+            apply_settings(current_gamma, current_contrast, current_brightness)
+            print(f"\rGamma: {current_gamma:.2f} (b: brightness, c: contrast)    ", end="", flush=True)
+        
+        # Contrast controls
+        elif event.name == 'c':
+            if alt_pressed:
+                current_contrast = adjust_value(current_contrast, False, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
+            else:
+                current_contrast = adjust_value(current_contrast, True, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
+            apply_settings(current_gamma, current_contrast, current_brightness)
+            print(f"\rContrast: {current_contrast:.2f} (b: brightness, g: gamma)    ", end="", flush=True)
+    
+    keyboard.hook(on_key_press)
+    
+    try:
+        print("Current settings: γ={:.2f} B={:.2f} C={:.2f}".format(current_gamma, current_brightness, current_contrast))
+        while running:
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        keyboard.unhook_all()
 
 # Histogram display functions (from waveform.py)
 def get_gamma_luts(display_name=None):
@@ -378,7 +502,25 @@ def main():
     print("Simple Luma Booster")
     print("Press Ctrl+C to stop\n")
     
-    # Start histogram display if enabled and available
+    # Ask for mode selection
+    print("Select mode:")
+    print("  1 - Auto mode (automatic luma-based adjustment)")
+    print("  2 - Manual mode (keyboard controls)")
+    
+    while True:
+        choice = input("\nEnter choice (1 or 2): ").strip()
+        if choice in ('1', '2'):
+            break
+        print("Invalid choice. Please enter 1 or 2.")
+    
+    manual_mode_enabled = (choice == '2')
+    
+    # Run selected mode
+    if manual_mode_enabled:
+        manual_mode()
+        return
+    
+    # Start histogram display for auto mode if enabled and available
     if SHOW_HISTOGRAM and HISTOGRAM_AVAILABLE:
         print("Starting histogram display...")
         histogram_thread = threading.Thread(target=histogram_display, daemon=True)
