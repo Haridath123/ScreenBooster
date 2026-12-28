@@ -4,3 +4,6 @@ wmi>=1.5.1
 keyboard>=0.13.5
 cx_Freeze>=6.15.0
 mss>=9.0.0
+opencv-python>=4.5.0
+dxcam>=0.1.1
+pywin32>=305

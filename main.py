@@ -7,6 +7,19 @@ import os
 import threading
 import keyboard
 
+# Optional histogram display
+try:
+    import cv2
+    import dxcam
+    import win32api
+    import win32gui
+    import win32con
+    from ctypes import wintypes
+    HISTOGRAM_AVAILABLE = True
+except ImportError:
+    HISTOGRAM_AVAILABLE = False
+    print("Note: Histogram display requires cv2, dxcam, pywin32. Install with: pip install opencv-python dxcam pywin32")
+
 # Hardware access
 gdi32 = ctypes.WinDLL('gdi32')
 user32 = ctypes.windll.user32
@@ -18,6 +31,7 @@ sct = mss.MSS()
 REFRESH_RATE = 0.01  # Screen analysis interval (seconds) - 100Hz max realistic
 SMOOTHING = 0.5       # Transition speed (0.05-0.9) - lower = smoother
 ANALYSIS_RESOLUTION = (384, 216)  # Downscale for performance
+SHOW_HISTOGRAM = True  # Enable/disable luminance histogram display
 
 # Luma thresholds and corresponding gamma/contrast/brightness values
 # luma ≥ 100/255 (0.392): no boost
@@ -43,6 +57,10 @@ current_gamma = 1.0
 current_contrast = 1.0
 current_brightness = 1.0
 running = True
+
+# Histogram state
+histogram_running = False
+histogram_thread = None
 
 def check_admin_privileges():
     """Check if running with administrator privileges"""
@@ -145,8 +163,14 @@ def get_target_settings(luma):
 
 def cleanup():
     """Restore default settings"""
-    global running
+    global running, histogram_running, histogram_thread
     running = False
+    histogram_running = False
+    
+    # Wait for histogram thread to finish
+    if histogram_thread and histogram_thread.is_alive():
+        histogram_thread.join(timeout=2)
+    
     print("\nRestoring default settings...")
     if apply_settings(1.0, 1.0):
         print("Settings restored successfully!")
@@ -157,8 +181,187 @@ def signal_handler(sig, frame):
     cleanup()
     sys.exit(0)
 
+# Histogram display functions (from waveform.py)
+def get_gamma_luts(display_name=None):
+    """Returns (R, G, B) 256-entry uint16 LUTs (0-255) from the active GPU gamma ramp."""
+    if not HISTOGRAM_AVAILABLE:
+        return None
+    
+    hdc = gdi32.CreateDCW("DISPLAY", display_name, None, None) if display_name else user32.GetDC(0)
+    if not hdc:
+        return None
+
+    ramp = (ctypes.c_ushort * 256 * 3)()
+    ok = gdi32.GetDeviceGammaRamp(hdc, ctypes.byref(ramp))
+
+    if display_name:
+        gdi32.DeleteDC(hdc)
+    else:
+        user32.ReleaseDC(0, hdc)
+
+    if not ok:
+        return None
+
+    # 16-bit (0-65535) ramp -> 8-bit (0-255) values stored as uint16 for fast luma math
+    lut = (np.ctypeslib.as_array(ramp) >> 8).astype(np.uint16)
+    return lut[0], lut[1], lut[2]
+
+def histogram_display():
+    """Run the luminance histogram display in a separate thread"""
+    global histogram_running
+    
+    if not HISTOGRAM_AVAILABLE:
+        return
+    
+    # Enable DPI awareness
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        ctypes.windll.user32.SetProcessDPIAware()
+    
+    # Gamma ramp API setup for histogram
+    gdi32_hist = ctypes.windll.gdi32
+    user32_hist = ctypes.windll.user32
+    
+    user32_hist.GetDC.argtypes = [wintypes.HWND]
+    user32_hist.GetDC.restype = wintypes.HDC
+    user32_hist.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32_hist.ReleaseDC.restype = ctypes.c_int
+    
+    gdi32_hist.CreateDCW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p]
+    gdi32_hist.CreateDCW.restype = wintypes.HDC
+    gdi32_hist.DeleteDC.argtypes = [wintypes.HDC]
+    gdi32_hist.DeleteDC.restype = wintypes.BOOL
+    
+    gdi32_hist.GetDeviceGammaRamp.argtypes = [wintypes.HDC, ctypes.c_void_p]
+    gdi32_hist.GetDeviceGammaRamp.restype = wintypes.BOOL
+    
+    WIN_NAME = "Live Luminance Histogram"
+    W, H = 500, 47  # 2px per brightness level (0-255)
+    
+    # Get screen dimensions
+    screen_w = win32api.GetSystemMetrics(0)
+    screen_h = win32api.GetSystemMetrics(1)
+    
+    # Position histogram in bottom-left corner
+    hist_x = 1
+    hist_y = screen_h - H - 1
+    
+    try:
+        camera = dxcam.create(output_color="RGB", region=(hist_x + W, 0, screen_w, screen_h))
+        if camera is None:
+            print("Failed to create DXCamera for histogram. DirectX may not be available.")
+            return
+        camera.start(target_fps=30, video_mode=False)
+    except Exception as e:
+        print(f"Error initializing histogram camera: {e}")
+        return
+    
+    cv2.namedWindow(WIN_NAME, cv2.WINDOW_NORMAL)
+    cv2.setWindowProperty(WIN_NAME, cv2.WND_PROP_TOPMOST, 1)
+    
+    # Force window to render before applying transparency
+    cv2.waitKey(10)
+    
+    # Set window transparency and remove borders using Win32 API
+    hwnd = win32gui.FindWindow(None, WIN_NAME)
+    if hwnd:
+        # True borderless popup
+        win32gui.SetWindowLong(hwnd, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
+        
+        # Mark as layered tool window
+        exstyle = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+        exstyle = (exstyle | win32con.WS_EX_LAYERED | win32con.WS_EX_TOOLWINDOW) & ~win32con.WS_EX_APPWINDOW
+        win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, exstyle)
+        win32gui.SetLayeredWindowAttributes(hwnd, 0, 220, win32con.LWA_ALPHA)
+        
+        win32gui.SetWindowPos(
+            hwnd,
+            win32con.HWND_TOPMOST,
+            hist_x,
+            hist_y,
+            W,
+            H,
+            win32con.SWP_FRAMECHANGED | win32con.SWP_SHOWWINDOW | win32con.SWP_NOSENDCHANGING,
+        )
+    
+    log_scale = False
+    x_coords = np.linspace(0, W - 1, 256).astype(np.int32)
+    frame_count = 0
+    luts = get_gamma_luts()
+    
+    # Pre-build background with Lightroom's 5 tonal zone dividers
+    base_bg = np.full((H, W, 3), 24, dtype=np.uint8)
+    for frac in (0.2, 0.4, 0.6, 0.8):
+        x = int(W * frac)
+        cv2.line(base_bg, (x, 0), (x, H), (45, 45, 45), 1)
+    
+    histogram_running = True
+    
+    try:
+        while histogram_running and running:
+            frame = camera.get_latest_frame()
+            if frame is not None:
+                # Poll gamma ramp every 10 frames
+                if frame_count % 10 == 0:
+                    new_luts = get_gamma_luts()
+                    if new_luts is not None:
+                        luts = new_luts
+                frame_count += 1
+                
+                # 2x subsampled integer Rec. 709 luma
+                sub = frame[::2, ::2]
+                if luts is not None:
+                    r_lut, g_lut, b_lut = luts
+                    luma = (
+                        r_lut[sub[:, :, 0]] * 54
+                        + g_lut[sub[:, :, 1]] * 183
+                        + b_lut[sub[:, :, 2]] * 19
+                    ) >> 8
+                else:
+                    luma = (
+                        sub[:, :, 0].astype(np.uint16) * 54
+                        + sub[:, :, 1].astype(np.uint16) * 183
+                        + sub[:, :, 2].astype(np.uint16) * 19
+                    ) >> 8
+                
+                hist = np.bincount(luma.ravel(), minlength=256).astype(np.float32)
+                
+                if log_scale:
+                    hist = np.log1p(hist)
+                
+                peak = hist.max()
+                if peak > 0:
+                    hist = (hist / peak) * (H - 4)
+                
+                y_coords = (H - 1 - hist).astype(np.int32)
+                curve_pts = np.column_stack((x_coords, y_coords))
+                
+                # Filled polygon
+                poly_pts = np.vstack(([0, H - 1], curve_pts, [W - 1, H - 1]))
+                canvas = base_bg.copy()
+                overlay = canvas.copy()
+                cv2.fillPoly(overlay, [poly_pts], (110, 125, 130))
+                cv2.addWeighted(overlay, 0.45, canvas, 0.55, 0, canvas)
+                
+                # Crisp white top outline
+                cv2.polylines(canvas, [curve_pts], False, (240, 240, 240), 1, cv2.LINE_AA)
+                
+                cv2.imshow(WIN_NAME, canvas)
+            
+            key = cv2.waitKey(16) & 0xFF
+            if key in (ord("q"), 27):  # Q or ESC
+                break
+            elif key == ord("l"):
+                log_scale = not log_scale
+    finally:
+        histogram_running = False
+        if 'camera' in locals() and camera is not None:
+            camera.stop()
+        cv2.destroyAllWindows()
+
 def main():
-    global current_gamma, current_contrast, current_brightness, running
+    global current_gamma, current_contrast, current_brightness, running, histogram_thread
     
     # Check for administrator privileges
     if not check_admin_privileges():
@@ -174,6 +377,16 @@ def main():
     
     print("Simple Luma Booster")
     print("Press Ctrl+C to stop\n")
+    
+    # Start histogram display if enabled and available
+    if SHOW_HISTOGRAM and HISTOGRAM_AVAILABLE:
+        print("Starting histogram display...")
+        histogram_thread = threading.Thread(target=histogram_display, daemon=True)
+        histogram_thread.start()
+        time.sleep(0.5)  # Give it time to initialize
+    elif SHOW_HISTOGRAM and not HISTOGRAM_AVAILABLE:
+        print("Histogram display requested but dependencies not available.")
+        print("Install with: pip install opencv-python dxcam pywin32\n")
     
     try:
         import signal
