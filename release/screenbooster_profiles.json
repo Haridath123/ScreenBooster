@@ -42,7 +42,7 @@
     },
     "LOWER_MID": {
       "gamma": 1.6,
-      "contrast": 1.05,
+      "contrast": 1.1500000000000001,
       "brightness": 1.0
     },
     "MID_LOWER_MID": {
@@ -73,7 +73,7 @@
     "UPPER_MID": {
       "gamma": 1.0,
       "contrast": 1.0,
-      "brightness": 1.0
+      "brightness": 0.8999999999999999
     },
     "LOWER_BRIGHT_MID": {
       "gamma": 1.0,
