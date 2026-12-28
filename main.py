@@ -6,6 +6,7 @@ import sys
 import os
 import threading
 import keyboard
+from ctypes import wintypes
 
 # Optional histogram display
 try:
@@ -14,7 +15,6 @@ try:
     import win32api
     import win32gui
     import win32con
-    from ctypes import wintypes
     HISTOGRAM_AVAILABLE = True
 except ImportError:
     HISTOGRAM_AVAILABLE = False
@@ -62,7 +62,7 @@ MAX_CONTRAST = 2.0
 # 50/255 ≤ luma < 70/255: gamma 1.8, brightness 1, contrast 1.3
 # 35/255 ≤ luma < 50/255: gamma 2.0, brightness 1, contrast 1.4
 # 25/255 ≤ luma < 35/255: gamma 2.4, brightness 1, contrast 1.6
-# 15/255 ≤ luma < 25/255: gamma 2.7, brightness 1, contrast 1.8
+# 15/255 ≤ luma < 25/255: gamma 21.7, brightness 1, contrast 1.8
 # luma < 15/255: gamma 2.7, brightness 1, contrast 1.8
 
 LUMA_THRESHOLDS = [
@@ -241,13 +241,13 @@ def manual_mode():
     print("="*60)
     print("\nControls:")
     print("  1-0: Select preset")
-    print("  b:   Increase brightness")
-    print("  Alt+b: Decrease brightness")
-    print("  g:   Increase gamma")
-    print("  Alt+g: Decrease gamma")
-    print("  c:   Increase contrast")
-    print("  Alt+c: Decrease contrast")
-    print("  Ctrl+C: Exit")
+    print("  Ctrl+b:   Increase brightness")
+    print("  Ctrl+Shift+b: Decrease brightness")
+    print("  Ctrl+g:   Increase gamma")
+    print("  Ctrl+Shift+g: Decrease gamma")
+    print("  Ctrl+c:   Increase contrast")
+    print("  Ctrl+Shift+c: Decrease contrast")
+    print("  Ctrl+Q: Exit")
     print("\nPresets:")
     for key, preset in MANUAL_PRESETS.items():
         print(f"  {key}: γ={preset['gamma']:.1f} B={preset['brightness']:.1f} C={preset['contrast']:.1f}")
@@ -258,41 +258,49 @@ def manual_mode():
     
     # Setup keyboard hooks
     def on_key_press(event):
-        global current_gamma, current_brightness, current_contrast
+        global current_gamma, current_brightness, current_contrast, running
         
-        # Check for Alt key
-        alt_pressed = keyboard.is_pressed('alt')
+        # Check for Ctrl and Shift keys
+        ctrl_pressed = keyboard.is_pressed('ctrl')
+        shift_pressed = keyboard.is_pressed('shift')
         
-        # Preset keys (1-0)
+        # Preset keys (1-0) - work without Ctrl
         if event.name in MANUAL_PRESETS:
             apply_preset(event.name)
         
-        # Brightness controls
-        elif event.name == 'b':
-            if alt_pressed:
-                current_brightness = adjust_value(current_brightness, False, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
-            else:
-                current_brightness = adjust_value(current_brightness, True, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
-            apply_settings(current_gamma, current_contrast, current_brightness)
-            print(f"\rBrightness: {current_brightness:.2f} (g: gamma, c: contrast)    ", end="", flush=True)
+        # Exit on Ctrl+Q
+        elif ctrl_pressed and event.name == 'q':
+            running = False
+            return
         
-        # Gamma controls
-        elif event.name == 'g':
-            if alt_pressed:
-                current_gamma = adjust_value(current_gamma, False, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
-            else:
-                current_gamma = adjust_value(current_gamma, True, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
-            apply_settings(current_gamma, current_contrast, current_brightness)
-            print(f"\rGamma: {current_gamma:.2f} (b: brightness, c: contrast)    ", end="", flush=True)
-        
-        # Contrast controls
-        elif event.name == 'c':
-            if alt_pressed:
-                current_contrast = adjust_value(current_contrast, False, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
-            else:
-                current_contrast = adjust_value(current_contrast, True, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
-            apply_settings(current_gamma, current_contrast, current_brightness)
-            print(f"\rContrast: {current_contrast:.2f} (b: brightness, g: gamma)    ", end="", flush=True)
+        # Only process b/g/c if Ctrl is held (safety measure)
+        elif ctrl_pressed:
+            # Brightness controls
+            if event.name == 'b':
+                if shift_pressed:
+                    current_brightness = adjust_value(current_brightness, False, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
+                else:
+                    current_brightness = adjust_value(current_brightness, True, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
+                apply_settings(current_gamma, current_contrast, current_brightness)
+                print(f"\rBrightness: {current_brightness:.2f} (g: gamma, c: contrast)    ", end="", flush=True)
+            
+            # Gamma controls
+            elif event.name == 'g':
+                if shift_pressed:
+                    current_gamma = adjust_value(current_gamma, False, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
+                else:
+                    current_gamma = adjust_value(current_gamma, True, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
+                apply_settings(current_gamma, current_contrast, current_brightness)
+                print(f"\rGamma: {current_gamma:.2f} (b: brightness, c: contrast)    ", end="", flush=True)
+            
+            # Contrast controls (Ctrl+c or Ctrl+Shift+c)
+            elif event.name == 'c':
+                if shift_pressed:
+                    current_contrast = adjust_value(current_contrast, False, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
+                else:
+                    current_contrast = adjust_value(current_contrast, True, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
+                apply_settings(current_gamma, current_contrast, current_brightness)
+                print(f"\rContrast: {current_contrast:.2f} (b: brightness, g: gamma)    ", end="", flush=True)
     
     keyboard.hook(on_key_press)
     
@@ -311,12 +319,18 @@ def get_gamma_luts(display_name=None):
     if not HISTOGRAM_AVAILABLE:
         return None
     
+    # Configure ctypes for gamma ramp if not already done
+    if not hasattr(gdi32.GetDeviceGammaRamp, 'argtypes'):
+        gdi32.GetDeviceGammaRamp.argtypes = [ctypes.c_int, ctypes.c_void_p]
+        gdi32.GetDeviceGammaRamp.restype = wintypes.BOOL
+    
     hdc = gdi32.CreateDCW("DISPLAY", display_name, None, None) if display_name else user32.GetDC(0)
     if not hdc:
         return None
 
     ramp = (ctypes.c_ushort * 256 * 3)()
-    ok = gdi32.GetDeviceGammaRamp(hdc, ctypes.byref(ramp))
+    # Cast hdc to c_int to handle 64-bit Windows
+    ok = gdi32.GetDeviceGammaRamp(ctypes.c_int(hdc), ctypes.byref(ramp))
 
     if display_name:
         gdi32.DeleteDC(hdc)
@@ -372,7 +386,8 @@ def histogram_display():
     hist_y = screen_h - H - 1
     
     try:
-        camera = dxcam.create(output_color="RGB", region=(hist_x + W, 0, screen_w, screen_h))
+        # Capture full screen instead of region to avoid invalid region issues
+        camera = dxcam.create(output_color="RGB")
         if camera is None:
             print("Failed to create DXCamera for histogram. DirectX may not be available.")
             return
