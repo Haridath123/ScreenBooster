@@ -36,7 +36,7 @@ REFRESH_RATE = 0.03       # Screen analysis interval (seconds) - reduced from 0.
 CONTENT_HISTORY_SIZE = 3 # Frames to analyze
 
 # Performance optimization settings
-ANALYSIS_RESOLUTION = (960, 540)  # 4x downscale from 1920x1080
+ANALYSIS_RESOLUTION = (480, 270)  # 8x downscale from 1920x1080
 ENABLE_DOWNSCALING = True            # Always enabled
 
 # Scene thresholds (23 total scenes with equal distribution)
@@ -1567,7 +1567,7 @@ def main():
         print("display settings. Without admin rights, the screen adjustments")
         print("will not work on most Windows systems.")
         print("\nPlease:")
-        print("1. Right-click on ScreenBoosterV5.exe")
+        print("1. Right-click on ScreenBooster.exe")
         print("2. Select 'Run as administrator'")
         print("3. Or rebuild the EXE with the updated build script")
         print("\n" + "="*60)

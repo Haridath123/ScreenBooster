@@ -3,3 +3,4 @@ Pillow>=8.0.0
 wmi>=1.5.1
 keyboard>=0.13.5
 cx_Freeze>=6.15.0
+mss>=9.0.0
