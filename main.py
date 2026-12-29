@@ -1,4 +1,5 @@
 import ctypes
+from ctypes import wintypes
 import numpy as np
 import mss
 import time
@@ -6,7 +7,6 @@ import sys
 import os
 import threading
 import keyboard
-from ctypes import wintypes
 
 # Optional histogram display
 try:
@@ -23,6 +23,21 @@ except ImportError:
 # Hardware access
 gdi32 = ctypes.WinDLL('gdi32')
 user32 = ctypes.windll.user32
+
+# 64-bit handle definitions (fixes OverflowError on 64-bit Windows)
+user32.GetDC.argtypes = [wintypes.HWND]
+user32.GetDC.restype = wintypes.HDC
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+user32.ReleaseDC.restype = ctypes.c_int
+
+gdi32.CreateDCW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p]
+gdi32.CreateDCW.restype = wintypes.HDC
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+gdi32.DeleteDC.restype = wintypes.BOOL
+gdi32.GetDeviceGammaRamp.argtypes = [wintypes.HDC, ctypes.c_void_p]
+gdi32.GetDeviceGammaRamp.restype = wintypes.BOOL
+gdi32.SetDeviceGammaRamp.argtypes = [wintypes.HDC, ctypes.c_void_p]
+gdi32.SetDeviceGammaRamp.restype = wintypes.BOOL
 
 # Fast screen capture with mss
 sct = mss.MSS()
@@ -57,22 +72,14 @@ MIN_CONTRAST = 0.5
 MAX_CONTRAST = 2.0
 
 # Luma thresholds and corresponding gamma/contrast/brightness values
-# luma ≥ 100/255 (0.392): no boost
-# 70/255 ≤ luma < 100/255: gamma 1.4, brightness 1, contrast 1.1
-# 50/255 ≤ luma < 70/255: gamma 1.8, brightness 1, contrast 1.3
-# 35/255 ≤ luma < 50/255: gamma 2.0, brightness 1, contrast 1.4
-# 25/255 ≤ luma < 35/255: gamma 2.4, brightness 1, contrast 1.6
-# 15/255 ≤ luma < 25/255: gamma 21.7, brightness 1, contrast 1.8
-# luma < 15/255: gamma 2.7, brightness 1, contrast 1.8
-
 LUMA_THRESHOLDS = [
     (0.392, 0.99, 0.99, 1.0),    # ≥ 100/255: no boost
-    (0.275, 1.4, 0.99, 1.1),    # 70/255 ≤ luma < 100/255
-    (0.196, 1.8, 0.99, 1.3),    # 50/255 ≤ luma < 70/255
-    (0.137, 2.0, 0.99, 1.4),    # 35/255 ≤ luma < 50/255
-    (0.098, 2.4, 0.99, 1.6),    # 25/255 ≤ luma < 35/255
-    (0.059, 2.7, 0.99, 1.8),    # 15/255 ≤ luma < 25/255
-    (0.0,   2.7, 0.99, 1.8),    # < 15/255
+    (0.275, 1.4, 0.99, 1.1),     # 70/255 ≤ luma < 100/255
+    (0.196, 1.8, 0.99, 1.3),     # 50/255 ≤ luma < 70/255
+    (0.137, 2.0, 0.99, 1.4),     # 35/255 ≤ luma < 50/255
+    (0.098, 2.4, 0.99, 1.6),     # 25/255 ≤ luma < 35/255
+    (0.059, 2.7, 0.99, 1.8),     # 15/255 ≤ luma < 25/255
+    (0.0,   2.7, 0.99, 1.8),     # < 15/255
 ]
 
 # Current state
@@ -83,7 +90,7 @@ running = True
 
 # Histogram state
 histogram_running = False
-histogram_thread = None  # Will be initialized when needed
+histogram_thread = None
 
 def check_admin_privileges():
     """Check if running with administrator privileges"""
@@ -139,8 +146,14 @@ def apply_settings(gamma, contrast, brightness=1.0):
                 monitor_devices.append(device_name)
             return 1
         
-        # Define callback type
-        MONITORENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.POINTER(ctypes.c_int), ctypes.c_ulong)
+        # Define callback type with 64-bit safe handle types
+        MONITORENUMPROC = ctypes.WINFUNCTYPE(
+            ctypes.c_int,
+            wintypes.HMONITOR,
+            wintypes.HDC,
+            ctypes.POINTER(wintypes.RECT),
+            wintypes.LPARAM
+        )
         
         # Enumerate all monitors
         user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(monitor_callback), 0)
@@ -241,13 +254,13 @@ def manual_mode():
     print("="*60)
     print("\nControls:")
     print("  1-0: Select preset")
-    print("  Ctrl+b:   Increase brightness")
-    print("  Ctrl+Shift+b: Decrease brightness")
-    print("  Ctrl+g:   Increase gamma")
-    print("  Ctrl+Shift+g: Decrease gamma")
-    print("  Ctrl+c:   Increase contrast")
-    print("  Ctrl+Shift+c: Decrease contrast")
-    print("  Ctrl+Q: Exit")
+    print("  b:   Increase brightness")
+    print("  Alt+b: Decrease brightness")
+    print("  g:   Increase gamma")
+    print("  Alt+g: Decrease gamma")
+    print("  c:   Increase contrast")
+    print("  Alt+c: Decrease contrast")
+    print("  Ctrl+C: Exit")
     print("\nPresets:")
     for key, preset in MANUAL_PRESETS.items():
         print(f"  {key}: γ={preset['gamma']:.1f} B={preset['brightness']:.1f} C={preset['contrast']:.1f}")
@@ -256,53 +269,39 @@ def manual_mode():
     # Apply default preset
     apply_preset('1')
     
-    # Setup keyboard hooks
+    # Setup key-down listener
     def on_key_press(event):
-        global current_gamma, current_brightness, current_contrast, running
+        global current_gamma, current_brightness, current_contrast
         
-        # Check for Ctrl and Shift keys
-        ctrl_pressed = keyboard.is_pressed('ctrl')
-        shift_pressed = keyboard.is_pressed('shift')
-        
-        # Preset keys (1-0) - work without Ctrl
-        if event.name in MANUAL_PRESETS:
-            apply_preset(event.name)
-        
-        # Exit on Ctrl+Q
-        elif ctrl_pressed and event.name == 'q':
-            running = False
+        if not event.name:
             return
         
-        # Only process b/g/c if Ctrl is held (safety measure)
-        elif ctrl_pressed:
-            # Brightness controls
-            if event.name == 'b':
-                if shift_pressed:
-                    current_brightness = adjust_value(current_brightness, False, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
-                else:
-                    current_brightness = adjust_value(current_brightness, True, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
-                apply_settings(current_gamma, current_contrast, current_brightness)
-                print(f"\rBrightness: {current_brightness:.2f} (g: gamma, c: contrast)    ", end="", flush=True)
-            
-            # Gamma controls
-            elif event.name == 'g':
-                if shift_pressed:
-                    current_gamma = adjust_value(current_gamma, False, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
-                else:
-                    current_gamma = adjust_value(current_gamma, True, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
-                apply_settings(current_gamma, current_contrast, current_brightness)
-                print(f"\rGamma: {current_gamma:.2f} (b: brightness, c: contrast)    ", end="", flush=True)
-            
-            # Contrast controls (Ctrl+c or Ctrl+Shift+c)
-            elif event.name == 'c':
-                if shift_pressed:
-                    current_contrast = adjust_value(current_contrast, False, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
-                else:
-                    current_contrast = adjust_value(current_contrast, True, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
-                apply_settings(current_gamma, current_contrast, current_brightness)
-                print(f"\rContrast: {current_contrast:.2f} (b: brightness, g: gamma)    ", end="", flush=True)
+        key = event.name.lower().replace('num ', '')  # Support both top-row and Numpad
+        alt_pressed = keyboard.is_pressed('alt')
+        
+        # Preset keys (1-0)
+        if key in MANUAL_PRESETS:
+            apply_preset(key)
+        
+        # Brightness controls
+        elif key == 'b':
+            current_brightness = adjust_value(current_brightness, not alt_pressed, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
+            apply_settings(current_gamma, current_contrast, current_brightness)
+            print(f"\rBrightness: {current_brightness:.2f} (g: gamma, c: contrast)    ", end="", flush=True)
+        
+        # Gamma controls
+        elif key == 'g':
+            current_gamma = adjust_value(current_gamma, not alt_pressed, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
+            apply_settings(current_gamma, current_contrast, current_brightness)
+            print(f"\rGamma: {current_gamma:.2f} (b: brightness, c: contrast)    ", end="", flush=True)
+        
+        # Contrast controls
+        elif key == 'c':
+            current_contrast = adjust_value(current_contrast, not alt_pressed, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
+            apply_settings(current_gamma, current_contrast, current_brightness)
+            print(f"\rContrast: {current_contrast:.2f} (b: brightness, g: gamma)    ", end="", flush=True)
     
-    keyboard.hook(on_key_press)
+    keyboard.on_press(on_key_press)
     
     try:
         print("Current settings: γ={:.2f} B={:.2f} C={:.2f}".format(current_gamma, current_brightness, current_contrast))
@@ -313,24 +312,18 @@ def manual_mode():
     finally:
         keyboard.unhook_all()
 
-# Histogram display functions (from waveform.py)
+# Histogram display functions
 def get_gamma_luts(display_name=None):
     """Returns (R, G, B) 256-entry uint16 LUTs (0-255) from the active GPU gamma ramp."""
     if not HISTOGRAM_AVAILABLE:
         return None
-    
-    # Configure ctypes for gamma ramp if not already done
-    if not hasattr(gdi32.GetDeviceGammaRamp, 'argtypes'):
-        gdi32.GetDeviceGammaRamp.argtypes = [ctypes.c_int, ctypes.c_void_p]
-        gdi32.GetDeviceGammaRamp.restype = wintypes.BOOL
     
     hdc = gdi32.CreateDCW("DISPLAY", display_name, None, None) if display_name else user32.GetDC(0)
     if not hdc:
         return None
 
     ramp = (ctypes.c_ushort * 256 * 3)()
-    # Cast hdc to c_int to handle 64-bit Windows
-    ok = gdi32.GetDeviceGammaRamp(ctypes.c_int(hdc), ctypes.byref(ramp))
+    ok = gdi32.GetDeviceGammaRamp(hdc, ctypes.byref(ramp))
 
     if display_name:
         gdi32.DeleteDC(hdc)
@@ -357,23 +350,6 @@ def histogram_display():
     except Exception:
         ctypes.windll.user32.SetProcessDPIAware()
     
-    # Gamma ramp API setup for histogram
-    gdi32_hist = ctypes.windll.gdi32
-    user32_hist = ctypes.windll.user32
-    
-    user32_hist.GetDC.argtypes = [wintypes.HWND]
-    user32_hist.GetDC.restype = wintypes.HDC
-    user32_hist.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
-    user32_hist.ReleaseDC.restype = ctypes.c_int
-    
-    gdi32_hist.CreateDCW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p]
-    gdi32_hist.CreateDCW.restype = wintypes.HDC
-    gdi32_hist.DeleteDC.argtypes = [wintypes.HDC]
-    gdi32_hist.DeleteDC.restype = wintypes.BOOL
-    
-    gdi32_hist.GetDeviceGammaRamp.argtypes = [wintypes.HDC, ctypes.c_void_p]
-    gdi32_hist.GetDeviceGammaRamp.restype = wintypes.BOOL
-    
     WIN_NAME = "Live Luminance Histogram"
     W, H = 500, 47  # 2px per brightness level (0-255)
     
@@ -386,8 +362,7 @@ def histogram_display():
     hist_y = screen_h - H - 1
     
     try:
-        # Capture full screen instead of region to avoid invalid region issues
-        camera = dxcam.create(output_color="RGB")
+        camera = dxcam.create(output_color="RGB", region=(hist_x + W, 0, screen_w, screen_h))
         if camera is None:
             print("Failed to create DXCamera for histogram. DirectX may not be available.")
             return
@@ -402,15 +377,21 @@ def histogram_display():
     # Force window to render before applying transparency
     cv2.waitKey(10)
     
-    # Set window transparency and remove borders using Win32 API
+    # Set window transparency, remove borders, and keep topmost
     hwnd = win32gui.FindWindow(None, WIN_NAME)
     if hwnd:
         # True borderless popup
         win32gui.SetWindowLong(hwnd, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
         
-        # Mark as layered tool window
+        # Layered, topmost, no-activate tool window
         exstyle = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
-        exstyle = (exstyle | win32con.WS_EX_LAYERED | win32con.WS_EX_TOOLWINDOW) & ~win32con.WS_EX_APPWINDOW
+        exstyle = (
+            exstyle
+            | win32con.WS_EX_LAYERED
+            | win32con.WS_EX_TOOLWINDOW
+            | win32con.WS_EX_TOPMOST
+            | win32con.WS_EX_NOACTIVATE
+        ) & ~win32con.WS_EX_APPWINDOW
         win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, exstyle)
         win32gui.SetLayeredWindowAttributes(hwnd, 0, 220, win32con.LWA_ALPHA)
         
@@ -421,7 +402,7 @@ def histogram_display():
             hist_y,
             W,
             H,
-            win32con.SWP_FRAMECHANGED | win32con.SWP_SHOWWINDOW | win32con.SWP_NOSENDCHANGING,
+            win32con.SWP_FRAMECHANGED | win32con.SWP_SHOWWINDOW | win32con.SWP_NOACTIVATE,
         )
     
     log_scale = False
@@ -487,6 +468,15 @@ def histogram_display():
                 cv2.polylines(canvas, [curve_pts], False, (240, 240, 240), 1, cv2.LINE_AA)
                 
                 cv2.imshow(WIN_NAME, canvas)
+                
+                # Re-assert topmost every 30 frames without stealing focus
+                if hwnd and frame_count % 30 == 0:
+                    win32gui.SetWindowPos(
+                        hwnd,
+                        win32con.HWND_TOPMOST,
+                        0, 0, 0, 0,
+                        win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
+                    )
             
             key = cv2.waitKey(16) & 0xFF
             if key in (ord("q"), 27):  # Q or ESC
