@@ -253,14 +253,14 @@ def manual_mode():
     print("MANUAL MODE")
     print("="*60)
     print("\nControls:")
-    print("  1-0: Select preset")
-    print("  b:   Increase brightness")
-    print("  Alt+b: Decrease brightness")
-    print("  g:   Increase gamma")
-    print("  Alt+g: Decrease gamma")
-    print("  c:   Increase contrast")
-    print("  Alt+c: Decrease contrast")
-    print("  Ctrl+C: Exit")
+    print("  1-0:               Select preset")
+    print("  Ctrl+Alt+b:        Increase brightness")
+    print("  Ctrl+Alt+Shift+b:  Decrease brightness")
+    print("  Ctrl+Alt+g:        Increase gamma")
+    print("  Ctrl+Alt+Shift+g:  Decrease gamma")
+    print("  Ctrl+Alt+c:        Increase contrast")
+    print("  Ctrl+Alt+Shift+c:  Decrease contrast")
+    print("  Ctrl+C:            Exit")
     print("\nPresets:")
     for key, preset in MANUAL_PRESETS.items():
         print(f"  {key}: γ={preset['gamma']:.1f} B={preset['brightness']:.1f} C={preset['contrast']:.1f}")
@@ -277,29 +277,30 @@ def manual_mode():
             return
         
         key = event.name.lower().replace('num ', '')  # Support both top-row and Numpad
+        ctrl_pressed = keyboard.is_pressed('ctrl')
         alt_pressed = keyboard.is_pressed('alt')
+        shift_pressed = keyboard.is_pressed('shift')
         
         # Preset keys (1-0)
-        if key in MANUAL_PRESETS:
+        if key in MANUAL_PRESETS and not ctrl_pressed and not alt_pressed:
             apply_preset(key)
         
-        # Brightness controls
-        elif key == 'b':
-            current_brightness = adjust_value(current_brightness, not alt_pressed, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
-            apply_settings(current_gamma, current_contrast, current_brightness)
-            print(f"\rBrightness: {current_brightness:.2f} (g: gamma, c: contrast)    ", end="", flush=True)
-        
-        # Gamma controls
-        elif key == 'g':
-            current_gamma = adjust_value(current_gamma, not alt_pressed, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
-            apply_settings(current_gamma, current_contrast, current_brightness)
-            print(f"\rGamma: {current_gamma:.2f} (b: brightness, c: contrast)    ", end="", flush=True)
-        
-        # Contrast controls
-        elif key == 'c':
-            current_contrast = adjust_value(current_contrast, not alt_pressed, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
-            apply_settings(current_gamma, current_contrast, current_brightness)
-            print(f"\rContrast: {current_contrast:.2f} (b: brightness, g: gamma)    ", end="", flush=True)
+        # Brightness, Gamma, Contrast controls (only when Ctrl+Alt are held)
+        elif ctrl_pressed and alt_pressed:
+            if key == 'b':
+                current_brightness = adjust_value(current_brightness, not shift_pressed, MIN_BRIGHTNESS, MAX_BRIGHTNESS, ADJUSTMENT_STEP)
+                apply_settings(current_gamma, current_contrast, current_brightness)
+                print(f"\rBrightness: {current_brightness:.2f} (g: gamma, c: contrast)    ", end="", flush=True)
+            
+            elif key == 'g':
+                current_gamma = adjust_value(current_gamma, not shift_pressed, MIN_GAMMA, MAX_GAMMA, ADJUSTMENT_STEP)
+                apply_settings(current_gamma, current_contrast, current_brightness)
+                print(f"\rGamma: {current_gamma:.2f} (b: brightness, c: contrast)    ", end="", flush=True)
+            
+            elif key == 'c':
+                current_contrast = adjust_value(current_contrast, not shift_pressed, MIN_CONTRAST, MAX_CONTRAST, ADJUSTMENT_STEP)
+                apply_settings(current_gamma, current_contrast, current_brightness)
+                print(f"\rContrast: {current_contrast:.2f} (b: brightness, g: gamma)    ", end="", flush=True)
     
     keyboard.on_press(on_key_press)
     
