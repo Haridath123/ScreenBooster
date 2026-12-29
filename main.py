@@ -48,7 +48,7 @@ SMOOTHING = 0.5       # Transition speed (0.05-0.9) - lower = smoother
 ANALYSIS_RESOLUTION = (384, 216)  # Downscale for performance
 SHOW_HISTOGRAM = True  # Enable/disable luminance histogram display
 
-# Manual mode presets (1-0 keys)
+# Manual mode presets (1-0 keys, top row only)
 MANUAL_PRESETS = {
     '1': {'gamma': 1.0, 'brightness': 1.0, 'contrast': 1.0},    # Default
     '2': {'gamma': 1.2, 'brightness': 1.0, 'contrast': 1.1},    # Slight boost
@@ -253,7 +253,7 @@ def manual_mode():
     print("MANUAL MODE")
     print("="*60)
     print("\nControls:")
-    print("  1-0:               Select preset")
+    print("  1-0 (top row):     Select preset")
     print("  Ctrl+Alt+b:        Increase brightness")
     print("  Ctrl+Alt+Shift+b:  Decrease brightness")
     print("  Ctrl+Alt+g:        Increase gamma")
@@ -276,13 +276,14 @@ def manual_mode():
         if not event.name:
             return
         
-        key = event.name.lower().replace('num ', '')  # Support both top-row and Numpad
+        key = event.name.lower()
+        is_keypad = getattr(event, 'is_keypad', False)
         ctrl_pressed = keyboard.is_pressed('ctrl')
         alt_pressed = keyboard.is_pressed('alt')
         shift_pressed = keyboard.is_pressed('shift')
         
-        # Preset keys (1-0)
-        if key in MANUAL_PRESETS and not ctrl_pressed and not alt_pressed:
+        # Preset keys (1-0) — top row only (ignore Numpad)
+        if key in MANUAL_PRESETS and not is_keypad and not ctrl_pressed and not alt_pressed:
             apply_preset(key)
         
         # Brightness, Gamma, Contrast controls (only when Ctrl+Alt are held)
