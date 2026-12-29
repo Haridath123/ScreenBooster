@@ -404,7 +404,10 @@ def histogram_display():
             hist_y,
             W,
             H,
-            win32con.SWP_FRAMECHANGED | win32con.SWP_SHOWWINDOW | win32con.SWP_NOACTIVATE,
+            win32con.SWP_FRAMECHANGED
+            | win32con.SWP_SHOWWINDOW
+            | win32con.SWP_NOACTIVATE
+            | win32con.SWP_NOSENDCHANGING,
         )
     
     log_scale = False
