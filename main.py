@@ -100,11 +100,11 @@ MANUAL_PRESETS = {
     '3': {'gamma': 1.4, 'brightness': 1.0, 'contrast': 1.2},    # Moderate boost
     '4': {'gamma': 1.6, 'brightness': 1.0, 'contrast': 1.3},    # High boost
     '5': {'gamma': 1.8, 'brightness': 1.0, 'contrast': 1.4},    # Very high boost
-    '6': {'gamma': 2.0, 'brightness': 1.0, 'contrast': 1.5},    # Extreme boost
-    '7': {'gamma': 2.2, 'brightness': 1.0, 'contrast': 1.6},    # Maximum boost
-    '8': {'gamma': 2.4, 'brightness': 1.0, 'contrast': 1.7},    # Ultra boost
-    '9': {'gamma': 2.6, 'brightness': 1.0, 'contrast': 1.8},    # Maximum ultra boost
-    '0': {'gamma': 2.8, 'brightness': 1.0, 'contrast': 1.9},    # Extreme dark mode
+    '6': {'gamma': 2.0, 'brightness': 1.0, 'contrast': 1.55},    # Extreme boost
+    '7': {'gamma': 2.2, 'brightness': 1.0, 'contrast': 1.7},    # Maximum boost
+    '8': {'gamma': 2.3, 'brightness': 1.0, 'contrast': 1.8},    # Ultra boost
+    '9': {'gamma': 2.6, 'brightness': 0.9, 'contrast': 1.9},    # Maximum ultra boost
+    '0': {'gamma': 2.7, 'brightness': 0.9, 'contrast': 1.9},    # Extreme dark mode
 }
 
 # Manual mode adjustment step sizes
@@ -121,10 +121,10 @@ LUMA_THRESHOLDS = [
     (0.392, 0.99, 0.99, 1.0),    # ≥ 100/255: no boost
     (0.275, 1.4, 0.99, 1.1),     # 70/255 ≤ luma < 100/255
     (0.196, 1.8, 0.99, 1.3),     # 50/255 ≤ luma < 70/255
-    (0.137, 2.0, 0.99, 1.4),     # 35/255 ≤ luma < 50/255
+    (0.137, 2.0, 0.99, 1.45),     # 35/255 ≤ luma < 50/255
     (0.098, 2.4, 0.99, 1.6),     # 25/255 ≤ luma < 35/255
     (0.059, 2.7, 0.99, 1.8),     # 15/255 ≤ luma < 25/255
-    (0.0,   2.7, 0.99, 1.8),     # < 15/255
+    (0.0,   2.7, 0.9, 1.9),     # < 15/255
 ]
 
 # Current state
