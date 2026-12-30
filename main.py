@@ -101,13 +101,13 @@ MANUAL_PRESETS = {
     '1': {'gamma': 1.0,     'brightness': 1.0,  'contrast': 1.0},    # Default
     '2': {'gamma': 1.1,     'brightness': 1.1,  'contrast': 1.0},    # Slight boost
     '3': {'gamma': 1.2,     'brightness': 1.2,  'contrast': 1.0},    # Moderate boost
-    '4': {'gamma': 1.291,    'brightness': 1.3,  'contrast': 1.05},    # High boost
-    '5': {'gamma': 1.35,    'brightness': 1.4,  'contrast': 1.081},    # Very high boost
-    '6': {'gamma': 1.45,    'brightness': 1.5,  'contrast': 1.121},    # Extreme boost
-    '7': {'gamma': 1.55,    'brightness': 1.6,  'contrast': 1.15},    # Maximum boost
-    '8': {'gamma': 1.65,     'brightness': 1.7,  'contrast': 1.35},    # Ultra boost
-    '9': {'gamma': 1.75,     'brightness': 1.8,  'contrast': 1.45},    # Maximum ultra boost
-    '0': {'gamma': 1.85,     'brightness': 1.9,  'contrast': 1.55},    # Extreme dark mode
+    '4': {'gamma': 1.3,    'brightness': 1.3,  'contrast': 1.05},    # High boost
+    '5': {'gamma': 1.5,    'brightness': 1.3,  'contrast': 1.081},    # Very high boost
+    '6': {'gamma': 1.65,    'brightness': 1.4,  'contrast': 1.121},    # Extreme boost
+    '7': {'gamma': 1.75,    'brightness': 1.5,  'contrast': 1.15},    # Maximum boost
+    '8': {'gamma': 1.7,     'brightness': 1.7,  'contrast': 1.35},    # Ultra boost
+    '9': {'gamma': 1.85,     'brightness': 1.8,  'contrast': 1.45},    # Maximum ultra boost
+    '0': {'gamma': 1.9,     'brightness': 1.9,  'contrast': 1.55},    # Extreme dark mode
 }
 
 # Manual mode adjustment step sizes
@@ -497,7 +497,7 @@ def histogram_display(show_hist=True, show_lut=True):
     screen_h = win32api.GetSystemMetrics(1)
 
     # Position histogram in bottom-left corner
-    hist_x = 1
+    hist_x = 800
     hist_y = screen_h - H - 1
 
     camera = None
