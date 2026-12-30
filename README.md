@@ -827,5 +827,3 @@ Hundreds of hours of development, testing, and refinement have created the polis
 ---
 
 **Download ScreenBooster today and transform your viewing experience!** 🎮🎬🖥️
-
-PS: this readme was made by AI
