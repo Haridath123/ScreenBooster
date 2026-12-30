@@ -8,7 +8,7 @@ import os
 import threading
 import keyboard
 
-# Optional histogram display
+# Optional histogram / LUT curve display
 try:
     import cv2
     import dxcam
@@ -18,7 +18,7 @@ try:
     HISTOGRAM_AVAILABLE = True
 except ImportError:
     HISTOGRAM_AVAILABLE = False
-    print("Note: Histogram display requires cv2, dxcam, pywin32. Install with: pip install opencv-python dxcam pywin32")
+    print("Note: Histogram/LUT display requires cv2, dxcam, pywin32. Install with: pip install opencv-python dxcam pywin32")
 
 # Hardware access
 gdi32 = ctypes.WinDLL('gdi32')
@@ -91,7 +91,10 @@ sct = mss.MSS()
 REFRESH_RATE = 0.01  # Screen analysis interval (seconds) - 100Hz max realistic
 SMOOTHING = 0.5       # Transition speed (0.05-0.9) - lower = smoother
 ANALYSIS_RESOLUTION = (384, 216)  # Downscale for performance
-SHOW_HISTOGRAM = True  # Enable/disable luminance histogram display
+SHOW_HISTOGRAM = True  # Enable/disable taskbar luminance histogram display
+SHOW_LUT_WINDOW = True  # Enable/disable separate Gamma Panel-style LUT curve window
+LUT_WIN_SIZE = 256      # LUT curve canvas size in pixels (256 = 1:1 with 256-entry ramp)
+LUT_SHOW_GRID = False    # Subtle 45° diagonal & quarter gridlines (False = pure black)
 
 # Manual mode presets (1-0 keys, top row only)
 MANUAL_PRESETS = {
@@ -131,23 +134,31 @@ LUMA_THRESHOLDS = [
 current_gamma = 1.0
 current_contrast = 1.0
 current_brightness = 1.0
+current_luma_display = None  # None in manual mode, 0-255 float in auto mode
 running = True
 
-# Histogram state
+# Histogram / LUT window state
 histogram_running = False
 histogram_thread = None
+
+# Latest applied hardware ramp snapshot for the LUT curve window
+lut_lock = threading.Lock()
+latest_lut_ramp = None
+latest_lut_params = (1.0, 1.0, 1.0)  # (gamma, brightness, contrast)
+latest_lut_version = 0
 
 
 def check_admin_privileges():
     """Check if running with administrator privileges"""
     try:
         return ctypes.windll.shell32.IsUserAnAdmin()
-    except:
+    except Exception:
         return False
 
 
 def apply_settings(gamma, contrast, brightness=1.0):
     """Apply hardware gamma, contrast, and brightness adjustments to all monitors"""
+    global latest_lut_ramp, latest_lut_params, latest_lut_version
     try:
         ramp = (ctypes.c_ushort * 768)()
 
@@ -155,7 +166,7 @@ def apply_settings(gamma, contrast, brightness=1.0):
             n = i / 255.0
 
             # Apply brightness first
-            n = n * brightness
+            n = max(0.0, n * brightness)
 
             # Apply gamma
             gamma_corrected = n ** (1.0 / gamma)
@@ -173,9 +184,19 @@ def apply_settings(gamma, contrast, brightness=1.0):
                     contrast_adjusted = (gamma_corrected - 0.5) * contrast + 0.5
                     gamma_corrected = max(0.0, min(1.0, contrast_adjusted))
 
+            # Clamp before 16-bit conversion to prevent c_ushort wraparound when brightness > 1.0
+            gamma_corrected = max(0.0, min(1.0, gamma_corrected))
+
             # Convert to 16-bit for hardware
             res = int(gamma_corrected * 65535.0)
             ramp[i] = ramp[i + 256] = ramp[i + 512] = res
+
+        # Snapshot exact 3x256 ramp for the LUT curve window
+        ramp_snapshot = np.ctypeslib.as_array(ramp).reshape(3, 256).copy()
+        with lut_lock:
+            latest_lut_ramp = ramp_snapshot
+            latest_lut_params = (float(gamma), float(brightness), float(contrast))
+            latest_lut_version += 1
 
         # Store monitor device names
         monitor_devices = []
@@ -294,12 +315,19 @@ def adjust_value(value, increase, min_val, max_val, step):
 
 def manual_mode():
     """Manual mode with keyboard controls"""
-    global current_gamma, current_brightness, current_contrast, running, histogram_running, histogram_thread
+    global current_gamma, current_brightness, current_contrast, current_luma_display
+    global running, histogram_running, histogram_thread
 
-    # Force histogram on for manual mode
+    current_luma_display = None
+
+    # Force histogram on for manual mode (+ LUT window if enabled)
     if HISTOGRAM_AVAILABLE and (histogram_thread is None or not histogram_thread.is_alive()):
         print("Starting histogram display...")
-        histogram_thread = threading.Thread(target=histogram_display, daemon=True)
+        histogram_thread = threading.Thread(
+            target=histogram_display,
+            args=(True, SHOW_LUT_WINDOW),
+            daemon=True
+        )
         histogram_thread.start()
         time.sleep(0.5)
 
@@ -369,7 +397,7 @@ def manual_mode():
         keyboard.unhook_all()
 
 
-# Histogram display functions
+# Histogram & LUT curve display functions
 def get_gamma_luts(display_name=None):
     """Returns (R, G, B) 256-entry uint16 LUTs (0-255) from the active GPU gamma ramp."""
     if not HISTOGRAM_AVAILABLE:
@@ -395,11 +423,60 @@ def get_gamma_luts(display_name=None):
     return lut[0], lut[1], lut[2]
 
 
-def histogram_display():
-    """Run the luminance histogram display with per-pixel alpha in a separate thread"""
+def draw_lut_curve(ramp_3x256, gamma, brightness, contrast, luma_255=None, size=256, show_grid=True):
+    """Render a pure Gamma Panel-style tone-transfer curve from a 3x256 16-bit LUT."""
+    img = np.zeros((size, size, 3), dtype=np.uint8)
+
+    if show_grid:
+        for frac in (0.25, 0.5, 0.75):
+            pos = int(round(frac * (size - 1)))
+            cv2.line(img, (pos, 0), (pos, size - 1), (28, 28, 28), 1)
+            cv2.line(img, (0, pos), (size - 1, pos), (28, 28, 28), 1)
+        cv2.line(img, (0, size - 1), (size - 1, 0), (55, 55, 55), 1, cv2.LINE_AA)
+
+    x_coords = np.linspace(0, size - 1, 256).astype(np.int32)
+    norm = ramp_3x256.astype(np.float32) / 65535.0
+    y_coords = np.clip(np.round((1.0 - norm) * (size - 1)), 0, size - 1).astype(np.int32)
+
+    # White line when R/G/B match; separate BGR-colored curves if they ever diverge
+    if np.array_equal(ramp_3x256[0], ramp_3x256[1]) and np.array_equal(ramp_3x256[1], ramp_3x256[2]):
+        pts = np.column_stack((x_coords, y_coords[0]))
+        cv2.polylines(img, [pts], False, (255, 255, 255), 1, cv2.LINE_AA)
+    else:
+        for ch_idx, color in ((2, (255, 80, 80)), (1, (80, 255, 80)), (0, (80, 80, 255))):
+            pts = np.column_stack((x_coords, y_coords[ch_idx]))
+            cv2.polylines(img, [pts], False, color, 1, cv2.LINE_AA)
+
+    # Clipped percentage excluding natural endpoints (input 0->0, input 255->65535)
+    blk_clip = float(np.mean(ramp_3x256[:, 1:] == 0) * 100.0)
+    wht_clip = float(np.mean(ramp_3x256[:, :-1] >= 65535) * 100.0)
+
+    # Top-left readout with 1px black drop-shadow so it stays legible over high curves
+    scale = max(0.32, 0.38 * (size / 256.0))
+    thick = max(1, int(round(size / 256.0)))
+    pad_x = max(6, int(round(8 * (size / 256.0))))
+    line_y = max(14, int(round(16 * (size / 256.0))))
+    line_step = max(12, int(round(14 * (size / 256.0))))
+
+    lines = [
+        (f"G:{gamma:.2f} B:{brightness:.2f} C:{contrast:.2f}", (245, 245, 245)),
+        (f"Clip B:{blk_clip:.1f}% W:{wht_clip:.1f}%", (175, 175, 175)),
+        (f"Luma: {luma_255:.0f}" if luma_255 is not None else "Manual", (150, 150, 150)),
+    ]
+
+    for i, (text, color) in enumerate(lines):
+        y = line_y + i * line_step
+        cv2.putText(img, text, (pad_x + 1, y + 1), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), thick + 1, cv2.LINE_AA)
+        cv2.putText(img, text, (pad_x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick, cv2.LINE_AA)
+
+    return img
+
+
+def histogram_display(show_hist=True, show_lut=True):
+    """Run the taskbar luminance histogram and/or LUT curve window on one OpenCV thread"""
     global histogram_running
 
-    if not HISTOGRAM_AVAILABLE:
+    if not HISTOGRAM_AVAILABLE or (not show_hist and not show_lut):
         return
 
     # Enable DPI awareness
@@ -409,9 +486,11 @@ def histogram_display():
         ctypes.windll.user32.SetProcessDPIAware()
 
     WIN_NAME = "Live Luminance Histogram"
+    LUT_WIN_NAME = "LUT Curve"
     W, H = 500, 47    # 2px per brightness level (0-255)
     BG_ALPHA = 0    # 0 = invisible, 255 = solid black
     FILL_ALPHA = 255  # Opacity of the shaded area under the curve
+    lut_size = max(128, int(LUT_WIN_SIZE))
 
     # Get screen dimensions
     screen_w = win32api.GetSystemMetrics(0)
@@ -421,167 +500,229 @@ def histogram_display():
     hist_x = 1
     hist_y = screen_h - H - 1
 
-    try:
-        camera = dxcam.create(output_color="RGB", region=(hist_x + W, 0, screen_w, screen_h))
-        if camera is None:
-            print("Failed to create DXCamera for histogram. DirectX may not be available.")
-            return
-        camera.start(target_fps=30, video_mode=False)
-    except Exception as e:
-        print(f"Error initializing histogram camera: {e}")
+    camera = None
+    hwnd = None
+    hdc_screen = None
+    hdc_mem = None
+    hbmp = None
+    old_bmp = None
+    hist_active = bool(show_hist)
+    lut_active = bool(show_lut)
+    lut_shown_once = False
+    last_lut_ver = -1
+    last_luma_int = -1
+    identity_ramp = np.tile(np.linspace(0, 65535, 256, dtype=np.uint16), (3, 1))
+
+    if hist_active:
+        try:
+            camera = dxcam.create(output_color="RGB", region=(hist_x + W, 0, screen_w, screen_h))
+            if camera is None:
+                print("Failed to create DXCamera for histogram. DirectX may not be available.")
+                hist_active = False
+            else:
+                camera.start(target_fps=30, video_mode=False)
+        except Exception as e:
+            print(f"Error initializing histogram camera: {e}")
+            hist_active = False
+
+    if not hist_active and not lut_active:
         return
 
-    cv2.namedWindow(WIN_NAME, cv2.WINDOW_NORMAL)
-    cv2.waitKey(10)
+    if hist_active:
+        cv2.namedWindow(WIN_NAME, cv2.WINDOW_NORMAL)
+        cv2.waitKey(10)
 
-    # Set borderless layered topmost tool window (per-pixel alpha via UpdateLayeredWindow)
-    hwnd = win32gui.FindWindow(None, WIN_NAME)
-    if hwnd:
-        win32gui.SetWindowLong(hwnd, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
+        # Set borderless layered topmost tool window (per-pixel alpha via UpdateLayeredWindow)
+        hwnd = win32gui.FindWindow(None, WIN_NAME)
+        if hwnd:
+            win32gui.SetWindowLong(hwnd, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
 
-        exstyle = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
-        exstyle = (
-            exstyle
-            | win32con.WS_EX_LAYERED
-            | win32con.WS_EX_TOOLWINDOW
-            | win32con.WS_EX_TOPMOST
-            | win32con.WS_EX_NOACTIVATE
-        ) & ~win32con.WS_EX_APPWINDOW
-        win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, exstyle)
+            exstyle = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+            exstyle = (
+                exstyle
+                | win32con.WS_EX_LAYERED
+                | win32con.WS_EX_TOOLWINDOW
+                | win32con.WS_EX_TOPMOST
+                | win32con.WS_EX_NOACTIVATE
+            ) & ~win32con.WS_EX_APPWINDOW
+            win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, exstyle)
 
-        win32gui.SetWindowPos(
-            hwnd,
-            win32con.HWND_TOPMOST,
-            hist_x,
-            hist_y,
-            W,
-            H,
-            win32con.SWP_FRAMECHANGED
-            | win32con.SWP_SHOWWINDOW
-            | win32con.SWP_NOACTIVATE
-            | win32con.SWP_NOSENDCHANGING,
-        )
+            win32gui.SetWindowPos(
+                hwnd,
+                win32con.HWND_TOPMOST,
+                hist_x,
+                hist_y,
+                W,
+                H,
+                win32con.SWP_FRAMECHANGED
+                | win32con.SWP_SHOWWINDOW
+                | win32con.SWP_NOACTIVATE
+                | win32con.SWP_NOSENDCHANGING,
+            )
 
-    # Create 32-bit top-down DIB section for UpdateLayeredWindow
-    hdc_screen = user32.GetDC(None)
-    hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
-    bmi = BITMAPINFOHEADER()
-    bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-    bmi.biWidth = W
-    bmi.biHeight = -H  # Top-down
-    bmi.biPlanes = 1
-    bmi.biBitCount = 32
-    bmi.biCompression = 0  # BI_RGB
+        # Create 32-bit top-down DIB section for UpdateLayeredWindow
+        hdc_screen = user32.GetDC(None)
+        hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
+        bmi = BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.biWidth = W
+        bmi.biHeight = -H  # Top-down
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        bmi.biCompression = 0  # BI_RGB
 
-    bits_ptr = ctypes.c_void_p()
-    hbmp = gdi32.CreateDIBSection(hdc_mem, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
-    old_bmp = gdi32.SelectObject(hdc_mem, hbmp)
+        bits_ptr = ctypes.c_void_p()
+        hbmp = gdi32.CreateDIBSection(hdc_mem, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
+        old_bmp = gdi32.SelectObject(hdc_mem, hbmp)
 
-    pt_dst = wintypes.POINT(hist_x, hist_y)
-    pt_src = wintypes.POINT(0, 0)
-    wnd_size = wintypes.SIZE(W, H)
-    blend = BLENDFUNCTION(0, 0, 255, 1)  # AC_SRC_OVER, SourceConstantAlpha=255, AC_SRC_ALPHA
+        pt_dst = wintypes.POINT(hist_x, hist_y)
+        pt_src = wintypes.POINT(0, 0)
+        wnd_size = wintypes.SIZE(W, H)
+        blend = BLENDFUNCTION(0, 0, 255, 1)  # AC_SRC_OVER, SourceConstantAlpha=255, AC_SRC_ALPHA
 
-    log_scale = False
-    x_coords = np.linspace(0, W - 1, 256).astype(np.int32)
-    frame_count = 0
-    luts = get_gamma_luts()
+        log_scale = False
+        x_coords = np.linspace(0, W - 1, 256).astype(np.int32)
+        frame_count = 0
+        luts = get_gamma_luts()
 
-    # Pure black (0, 0, 0) semi-transparent background + Lightroom's 5 tonal zone dividers
-    base_bg = np.zeros((H, W, 4), dtype=np.uint8)
-    base_bg[:, :, 3] = BG_ALPHA
-    for frac in (0.2, 0.4, 0.6, 0.8):
-        x = int(W * frac)
-        cv2.line(base_bg, (x, 0), (x, H), (45, 45, 45, BG_ALPHA), 1)
+        # Pure black (0, 0, 0) semi-transparent background + Lightroom's 5 tonal zone dividers
+        base_bg = np.zeros((H, W, 4), dtype=np.uint8)
+        base_bg[:, :, 3] = BG_ALPHA
+        for frac in (0.2, 0.4, 0.6, 0.8):
+            x = int(W * frac)
+            cv2.line(base_bg, (x, 0), (x, H), (45, 45, 45, BG_ALPHA), 1)
+
+    if lut_active:
+        cv2.namedWindow(LUT_WIN_NAME, cv2.WINDOW_NORMAL)
+        cv2.resizeWindow(LUT_WIN_NAME, lut_size, lut_size)
+        lut_x = 1
+        lut_y = max(0, screen_h - H - lut_size - 48)
+        cv2.moveWindow(LUT_WIN_NAME, lut_x, lut_y)
 
     histogram_running = True
 
     try:
-        while histogram_running and running:
-            frame = camera.get_latest_frame()
-            if frame is not None:
-                # Poll gamma ramp every 10 frames
-                if frame_count % 10 == 0:
-                    new_luts = get_gamma_luts()
-                    if new_luts is not None:
-                        luts = new_luts
-                frame_count += 1
+        while histogram_running and running and (hist_active or lut_active):
+            if hist_active:
+                frame = camera.get_latest_frame()
+                if frame is not None:
+                    # Poll gamma ramp every 10 frames
+                    if frame_count % 10 == 0:
+                        new_luts = get_gamma_luts()
+                        if new_luts is not None:
+                            luts = new_luts
+                    frame_count += 1
 
-                # 2x subsampled integer Rec. 709 luma
-                sub = frame[::2, ::2]
-                if luts is not None:
-                    r_lut, g_lut, b_lut = luts
-                    luma = (
-                        r_lut[sub[:, :, 0]] * 54
-                        + g_lut[sub[:, :, 1]] * 183
-                        + b_lut[sub[:, :, 2]] * 19
-                    ) >> 8
-                else:
-                    luma = (
-                        sub[:, :, 0].astype(np.uint16) * 54
-                        + sub[:, :, 1].astype(np.uint16) * 183
-                        + sub[:, :, 2].astype(np.uint16) * 19
-                    ) >> 8
+                    # 2x subsampled integer Rec. 709 luma
+                    sub = frame[::2, ::2]
+                    if luts is not None:
+                        r_lut, g_lut, b_lut = luts
+                        luma = (
+                            r_lut[sub[:, :, 0]] * 54
+                            + g_lut[sub[:, :, 1]] * 183
+                            + b_lut[sub[:, :, 2]] * 19
+                        ) >> 8
+                    else:
+                        luma = (
+                            sub[:, :, 0].astype(np.uint16) * 54
+                            + sub[:, :, 1].astype(np.uint16) * 183
+                            + sub[:, :, 2].astype(np.uint16) * 19
+                        ) >> 8
 
-                hist = np.bincount(luma.ravel(), minlength=256).astype(np.float32)
+                    hist = np.bincount(luma.ravel(), minlength=256).astype(np.float32)
 
-                if log_scale:
-                    hist = np.log1p(hist)
+                    if log_scale:
+                        hist = np.log1p(hist)
 
-                peak = hist.max()
-                if peak > 0:
-                    hist = (hist / peak) * (H - 4)
+                    peak = hist.max()
+                    if peak > 0:
+                        hist = (hist / peak) * (H - 4)
 
-                y_coords = (H - 1 - hist).astype(np.int32)
-                curve_pts = np.column_stack((x_coords, y_coords))
+                    y_coords = (H - 1 - hist).astype(np.int32)
+                    curve_pts = np.column_stack((x_coords, y_coords))
 
-                canvas = base_bg.copy()
+                    canvas = base_bg.copy()
 
-                # Shaded fill under the curve
-                poly_pts = np.vstack(([0, H - 1], curve_pts, [W - 1, H - 1]))
-                cv2.fillPoly(canvas, [poly_pts], (110, 125, 130, FILL_ALPHA))
+                    # Shaded fill under the curve
+                    poly_pts = np.vstack(([0, H - 1], curve_pts, [W - 1, H - 1]))
+                    cv2.fillPoly(canvas, [poly_pts], (110, 125, 130, FILL_ALPHA))
 
-                # 100% opaque (alpha = 255) crisp white graph line
-                cv2.polylines(canvas, [curve_pts], False, (255, 255, 255, 255), 1, cv2.LINE_AA)
+                    # 100% opaque (alpha = 255) crisp white graph line
+                    cv2.polylines(canvas, [curve_pts], False, (255, 255, 255, 255), 1, cv2.LINE_AA)
 
-                # Premultiply RGB by alpha (required by Windows UpdateLayeredWindow)
-                alpha = canvas[:, :, 3:4].astype(np.uint16)
-                canvas[:, :, :3] = ((canvas[:, :, :3].astype(np.uint16) * alpha) // 255).astype(np.uint8)
+                    # Premultiply RGB by alpha (required by Windows UpdateLayeredWindow)
+                    alpha = canvas[:, :, 3:4].astype(np.uint16)
+                    canvas[:, :, :3] = ((canvas[:, :, :3].astype(np.uint16) * alpha) // 255).astype(np.uint8)
 
-                # Push BGRA buffer directly to the layered window
-                ctypes.memmove(bits_ptr, canvas.ctypes.data, canvas.nbytes)
-                if hwnd:
-                    user32.UpdateLayeredWindow(
-                        hwnd, hdc_screen, ctypes.byref(pt_dst), ctypes.byref(wnd_size),
-                        hdc_mem, ctypes.byref(pt_src), 0, ctypes.byref(blend), 2  # ULW_ALPHA
-                    )
-                    # Re-assert topmost every 30 frames without stealing focus
-                    if frame_count % 30 == 0:
-                        win32gui.SetWindowPos(
-                            hwnd,
-                            win32con.HWND_TOPMOST,
-                            0, 0, 0, 0,
-                            win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
+                    # Push BGRA buffer directly to the layered window
+                    ctypes.memmove(bits_ptr, canvas.ctypes.data, canvas.nbytes)
+                    if hwnd:
+                        user32.UpdateLayeredWindow(
+                            hwnd, hdc_screen, ctypes.byref(pt_dst), ctypes.byref(wnd_size),
+                            hdc_mem, ctypes.byref(pt_src), 0, ctypes.byref(blend), 2  # ULW_ALPHA
                         )
+                        # Re-assert topmost every 30 frames without stealing focus
+                        if frame_count % 30 == 0:
+                            win32gui.SetWindowPos(
+                                hwnd,
+                                win32con.HWND_TOPMOST,
+                                0, 0, 0, 0,
+                                win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
+                            )
+
+            if lut_active:
+                if lut_shown_once:
+                    try:
+                        if cv2.getWindowProperty(LUT_WIN_NAME, cv2.WND_PROP_VISIBLE) < 1:
+                            lut_active = False
+                    except cv2.error:
+                        lut_active = False
+
+                if lut_active:
+                    with lut_lock:
+                        ver = latest_lut_version
+                        ramp_snap = latest_lut_ramp.copy() if latest_lut_ramp is not None else None
+                        g, b, c = latest_lut_params
+                    luma_val = current_luma_display
+                    luma_int = None if luma_val is None else int(round(luma_val))
+
+                    if ver != last_lut_ver or luma_int != last_luma_int or not lut_shown_once:
+                        if ramp_snap is None:
+                            ramp_snap = identity_ramp
+                        lut_img = draw_lut_curve(
+                            ramp_snap, g, b, c,
+                            luma_255=luma_val,
+                            size=lut_size,
+                            show_grid=LUT_SHOW_GRID,
+                        )
+                        cv2.imshow(LUT_WIN_NAME, lut_img)
+                        lut_shown_once = True
+                        last_lut_ver = ver
+                        last_luma_int = luma_int
 
             key = cv2.waitKey(16) & 0xFF
             if key in (ord("q"), 27):  # Q or ESC
                 break
-            elif key == ord("l"):
+            elif key == ord("l") and hist_active:
                 log_scale = not log_scale
     finally:
         histogram_running = False
-        if 'camera' in locals() and camera is not None:
+        if camera is not None:
             camera.stop()
-        gdi32.SelectObject(hdc_mem, old_bmp)
-        gdi32.DeleteObject(hbmp)
-        gdi32.DeleteDC(hdc_mem)
-        user32.ReleaseDC(None, hdc_screen)
+        if hdc_mem and old_bmp:
+            gdi32.SelectObject(hdc_mem, old_bmp)
+        if hbmp:
+            gdi32.DeleteObject(hbmp)
+        if hdc_mem:
+            gdi32.DeleteDC(hdc_mem)
+        if hdc_screen:
+            user32.ReleaseDC(None, hdc_screen)
         cv2.destroyAllWindows()
 
 
 def main():
-    global current_gamma, current_contrast, current_brightness, running, histogram_thread
+    global current_gamma, current_contrast, current_brightness, current_luma_display
+    global running, histogram_thread
 
     # Check for administrator privileges
     if not check_admin_privileges():
@@ -616,14 +757,18 @@ def main():
         manual_mode()
         return
 
-    # Start histogram display for auto mode if enabled and available
-    if SHOW_HISTOGRAM and HISTOGRAM_AVAILABLE:
-        print("Starting histogram display...")
-        histogram_thread = threading.Thread(target=histogram_display, daemon=True)
+    # Start histogram and/or LUT curve display for auto mode if enabled and available
+    if (SHOW_HISTOGRAM or SHOW_LUT_WINDOW) and HISTOGRAM_AVAILABLE:
+        print("Starting display overlays...")
+        histogram_thread = threading.Thread(
+            target=histogram_display,
+            args=(SHOW_HISTOGRAM, SHOW_LUT_WINDOW),
+            daemon=True
+        )
         histogram_thread.start()
         time.sleep(0.5)  # Give it time to initialize
-    elif SHOW_HISTOGRAM and not HISTOGRAM_AVAILABLE:
-        print("Histogram display requested but dependencies not available.")
+    elif (SHOW_HISTOGRAM or SHOW_LUT_WINDOW) and not HISTOGRAM_AVAILABLE:
+        print("Display overlays requested but dependencies not available.")
         print("Install with: pip install opencv-python dxcam pywin32\n")
 
     try:
@@ -660,6 +805,7 @@ def main():
 
             # Calculate luma
             luma = calculate_luma(downsampled)
+            current_luma_display = float(luma * 255.0)
 
             # Get target settings based on luma
             target_gamma, target_contrast, target_brightness = get_target_settings(luma)
