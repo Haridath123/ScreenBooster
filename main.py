@@ -98,16 +98,16 @@ LUT_SHOW_GRID = False    # Subtle 45° diagonal & quarter gridlines (False = pur
 
 # Manual mode presets (1-0 keys, top row only)
 MANUAL_PRESETS = {
-    '1': {'gamma': 1.0, 'brightness': 1.0, 'contrast': 1.0},    # Default
-    '2': {'gamma': 1.2, 'brightness': 1.0, 'contrast': 1.1},    # Slight boost
-    '3': {'gamma': 1.4, 'brightness': 1.0, 'contrast': 1.2},    # Moderate boost
-    '4': {'gamma': 1.6, 'brightness': 1.0, 'contrast': 1.3},    # High boost
-    '5': {'gamma': 1.8, 'brightness': 1.0, 'contrast': 1.4},    # Very high boost
-    '6': {'gamma': 2.0, 'brightness': 1.0, 'contrast': 1.55},    # Extreme boost
-    '7': {'gamma': 2.2, 'brightness': 1.0, 'contrast': 1.7},    # Maximum boost
-    '8': {'gamma': 2.3, 'brightness': 1.0, 'contrast': 1.8},    # Ultra boost
-    '9': {'gamma': 2.6, 'brightness': 0.9, 'contrast': 1.9},    # Maximum ultra boost
-    '0': {'gamma': 2.7, 'brightness': 0.9, 'contrast': 1.9},    # Extreme dark mode
+    '1': {'gamma': 1.0,     'brightness': 1.0,  'contrast': 1.0},    # Default
+    '2': {'gamma': 1.1,     'brightness': 1.1,  'contrast': 1.0},    # Slight boost
+    '3': {'gamma': 1.2,     'brightness': 1.2,  'contrast': 1.0},    # Moderate boost
+    '4': {'gamma': 1.291,    'brightness': 1.3,  'contrast': 1.05},    # High boost
+    '5': {'gamma': 1.35,    'brightness': 1.4,  'contrast': 1.081},    # Very high boost
+    '6': {'gamma': 1.45,    'brightness': 1.5,  'contrast': 1.121},    # Extreme boost
+    '7': {'gamma': 1.55,    'brightness': 1.6,  'contrast': 1.15},    # Maximum boost
+    '8': {'gamma': 1.65,     'brightness': 1.7,  'contrast': 1.35},    # Ultra boost
+    '9': {'gamma': 1.75,     'brightness': 1.8,  'contrast': 1.45},    # Maximum ultra boost
+    '0': {'gamma': 1.85,     'brightness': 1.9,  'contrast': 1.55},    # Extreme dark mode
 }
 
 # Manual mode adjustment step sizes
@@ -121,13 +121,13 @@ MAX_CONTRAST = 2.0
 
 # Luma thresholds and corresponding gamma/contrast/brightness values
 LUMA_THRESHOLDS = [
-    (0.392, 0.99, 0.99, 1.0),    # ≥ 100/255: no boost
-    (0.275, 1.4, 0.99, 1.1),     # 70/255 ≤ luma < 100/255
-    (0.196, 1.8, 0.99, 1.3),     # 50/255 ≤ luma < 70/255
-    (0.137, 2.0, 0.99, 1.45),     # 35/255 ≤ luma < 50/255
-    (0.098, 2.4, 0.99, 1.6),     # 25/255 ≤ luma < 35/255
-    (0.059, 2.7, 0.99, 1.8),     # 15/255 ≤ luma < 25/255
-    (0.0,   2.7, 0.9, 1.9),     # < 15/255
+    (0.392, 1.0, 1.0, 1.0),    # ≥ 100/255: no boost
+    (0.275, 1.4, 1.0, 1.0),     # 70/255 ≤ luma < 100/255
+    (0.196, 1.8, 1.0, 1.15),     # 50/255 ≤ luma < 70/255
+    (0.137, 2.0, 1.0, 1.25),     # 35/255 ≤ luma < 50/255
+    (0.098, 2.4, 1.0, 1.35),     # 25/255 ≤ luma < 35/255
+    (0.059, 2.7, 1.0, 1.45),     # 15/255 ≤ luma < 25/255
+    (0.0,   2.8, 1.0, 1.55),     # < 15/255
 ]
 
 # Current state
