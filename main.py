@@ -1,5 +1,6 @@
 import ctypes
 from ctypes import wintypes
+import configparser
 import numpy as np
 import mss
 import time
@@ -19,6 +20,162 @@ try:
 except ImportError:
     HISTOGRAM_AVAILABLE = False
     print("Note: Histogram/LUT display requires cv2, dxcam, pywin32. Install with: pip install opencv-python dxcam pywin32")
+
+# Resolve folder next to the .exe (when frozen) or main.py (when running as script)
+if getattr(sys, 'frozen', False):
+    APP_DIR = os.path.dirname(sys.executable)
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+
+CONFIG_PATH = os.path.join(APP_DIR, "config.ini")
+
+DEFAULT_CONFIG = """\
+[General]
+# Screen analysis interval in seconds (0.01 = 10ms / 100Hz max)
+refresh_rate = 0.01
+# Transition speed (0.05 - 0.9, lower = smoother)
+smoothing = 0.5
+# Downscale resolution for luma analysis (performance)
+analysis_width = 384
+analysis_height = 216
+
+[Display]
+# Enable/disable taskbar luminance histogram overlay
+show_histogram = true
+# Enable/disable separate Gamma Panel-style LUT curve window
+show_lut_window = true
+# LUT curve canvas size in pixels (256 = 1:1 with 256-entry ramp)
+lut_win_size = 256
+# Subtle 45-degree diagonal & quarter gridlines (false = pure black)
+lut_show_grid = false
+
+[ManualControls]
+# Amount to change per Ctrl+Alt keypress
+adjustment_step = 0.05
+min_gamma = 0.5
+max_gamma = 3.0
+min_brightness = 0.5
+max_brightness = 1.5
+min_contrast = 0.5
+max_contrast = 2.0
+
+[ManualPresets]
+# Top-row keys (1-0): gamma, brightness, contrast
+1 = 1.0,  1.0, 1.0
+2 = 1.1,  1.1, 1.0
+3 = 1.2,  1.2, 1.0
+4 = 1.3,  1.3, 1.05
+5 = 1.5,  1.3, 1.081
+6 = 1.65, 1.4, 1.121
+7 = 1.75, 1.5, 1.15
+8 = 1.7,  1.7, 1.35
+9 = 1.85, 1.8, 1.45
+0 = 1.9,  1.9, 1.55
+
+[AutoThresholds]
+# Format: luma_threshold (0.0-1.0), gamma, brightness, contrast
+# Add or remove tiers freely; they are auto-sorted highest to lowest.
+tier_1 = 0.392, 1.0, 1.0,  1.0
+tier_2 = 0.275, 1.4, 1.0,  1.0
+tier_3 = 0.196, 1.6, 1.1,  1.15
+tier_4 = 0.137, 1.8, 1.1,  1.25
+tier_5 = 0.098, 2.0, 1.15, 1.35
+tier_6 = 0.059, 2.2, 1.2,  1.45
+tier_7 = 0.0,   2.4, 1.2,  1.55
+"""
+
+DEFAULT_MANUAL_PRESETS = {
+    '1': {'gamma': 1.0,  'brightness': 1.0, 'contrast': 1.0},
+    '2': {'gamma': 1.1,  'brightness': 1.1, 'contrast': 1.0},
+    '3': {'gamma': 1.2,  'brightness': 1.2, 'contrast': 1.0},
+    '4': {'gamma': 1.3,  'brightness': 1.3, 'contrast': 1.05},
+    '5': {'gamma': 1.5,  'brightness': 1.3, 'contrast': 1.081},
+    '6': {'gamma': 1.65, 'brightness': 1.4, 'contrast': 1.121},
+    '7': {'gamma': 1.75, 'brightness': 1.5, 'contrast': 1.15},
+    '8': {'gamma': 1.7,  'brightness': 1.7, 'contrast': 1.35},
+    '9': {'gamma': 1.85, 'brightness': 1.8, 'contrast': 1.45},
+    '0': {'gamma': 1.9,  'brightness': 1.9, 'contrast': 1.55},
+}
+
+DEFAULT_LUMA_THRESHOLDS = [
+    (0.392, 1.0, 1.0,  1.0),
+    (0.275, 1.4, 1.0,  1.0),
+    (0.196, 1.6, 1.1,  1.15),
+    (0.137, 1.8, 1.1,  1.25),
+    (0.098, 2.0, 1.15, 1.35),
+    (0.059, 2.2, 1.2,  1.45),
+    (0.0,   2.4, 1.2,  1.55),
+]
+
+
+def load_config():
+    """Create config.ini if missing, then load all settings with safe fallbacks."""
+    if not os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+                f.write(DEFAULT_CONFIG)
+            print(f"Created default config: {CONFIG_PATH}")
+        except Exception as e:
+            print(f"Warning: Could not create config.ini ({e}). Using built-in defaults.")
+
+    cfg = configparser.ConfigParser()
+    try:
+        cfg.read(CONFIG_PATH, encoding="utf-8")
+    except Exception as e:
+        print(f"Warning: Could not parse config.ini ({e}). Using built-in defaults.")
+
+    settings = {
+        "refresh_rate": cfg.getfloat("General", "refresh_rate", fallback=0.01),
+        "smoothing": cfg.getfloat("General", "smoothing", fallback=0.5),
+        "analysis_width": cfg.getint("General", "analysis_width", fallback=384),
+        "analysis_height": cfg.getint("General", "analysis_height", fallback=216),
+        "show_histogram": cfg.getboolean("Display", "show_histogram", fallback=True),
+        "show_lut_window": cfg.getboolean("Display", "show_lut_window", fallback=True),
+        "lut_win_size": cfg.getint("Display", "lut_win_size", fallback=256),
+        "lut_show_grid": cfg.getboolean("Display", "lut_show_grid", fallback=False),
+        "adjustment_step": cfg.getfloat("ManualControls", "adjustment_step", fallback=0.05),
+        "min_gamma": cfg.getfloat("ManualControls", "min_gamma", fallback=0.5),
+        "max_gamma": cfg.getfloat("ManualControls", "max_gamma", fallback=3.0),
+        "min_brightness": cfg.getfloat("ManualControls", "min_brightness", fallback=0.5),
+        "max_brightness": cfg.getfloat("ManualControls", "max_brightness", fallback=1.5),
+        "min_contrast": cfg.getfloat("ManualControls", "min_contrast", fallback=0.5),
+        "max_contrast": cfg.getfloat("ManualControls", "max_contrast", fallback=2.0),
+    }
+
+    # Parse ManualPresets
+    presets = {}
+    if cfg.has_section("ManualPresets"):
+        for key, val in cfg.items("ManualPresets"):
+            try:
+                parts = [float(x.strip()) for x in val.split(",")]
+                if len(parts) == 3:
+                    presets[key.strip()] = {
+                        "gamma": parts[0],
+                        "brightness": parts[1],
+                        "contrast": parts[2],
+                    }
+            except ValueError:
+                print(f"Warning: Skipping invalid ManualPresets entry '{key} = {val}'")
+    if not presets:
+        presets = DEFAULT_MANUAL_PRESETS.copy()
+
+    # Parse AutoThresholds (sorted highest threshold to lowest)
+    thresholds = []
+    if cfg.has_section("AutoThresholds"):
+        for key, val in cfg.items("AutoThresholds"):
+            try:
+                parts = [float(x.strip()) for x in val.split(",")]
+                if len(parts) == 4:
+                    thresholds.append(tuple(parts))
+            except ValueError:
+                print(f"Warning: Skipping invalid AutoThresholds entry '{key} = {val}'")
+    if thresholds:
+        thresholds.sort(key=lambda t: t[0], reverse=True)
+    else:
+        thresholds = list(DEFAULT_LUMA_THRESHOLDS)
+
+    return settings, presets, thresholds
+
 
 # Hardware access
 gdi32 = ctypes.WinDLL('gdi32')
@@ -87,48 +244,24 @@ class BLENDFUNCTION(ctypes.Structure):
 # Fast screen capture with mss
 sct = mss.MSS()
 
-# Configuration
-REFRESH_RATE = 0.01  # Screen analysis interval (seconds) - 100Hz max realistic
-SMOOTHING = 0.5       # Transition speed (0.05-0.9) - lower = smoother
-ANALYSIS_RESOLUTION = (384, 216)  # Downscale for performance
-SHOW_HISTOGRAM = True  # Enable/disable taskbar luminance histogram display
-SHOW_LUT_WINDOW = True  # Enable/disable separate Gamma Panel-style LUT curve window
-LUT_WIN_SIZE = 256      # LUT curve canvas size in pixels (256 = 1:1 with 256-entry ramp)
-LUT_SHOW_GRID = False    # Subtle 45° diagonal & quarter gridlines (False = pure black)
+# Load configuration from config.ini
+CFG, MANUAL_PRESETS, LUMA_THRESHOLDS = load_config()
 
-# Manual mode presets (1-0 keys, top row only)
-MANUAL_PRESETS = {
-    '1': {'gamma': 1.0,     'brightness': 1.0,  'contrast': 1.0},    # Default
-    '2': {'gamma': 1.1,     'brightness': 1.1,  'contrast': 1.0},    # Slight boost
-    '3': {'gamma': 1.2,     'brightness': 1.2,  'contrast': 1.0},    # Moderate boost
-    '4': {'gamma': 1.3,    'brightness': 1.3,  'contrast': 1.05},    # High boost
-    '5': {'gamma': 1.5,    'brightness': 1.3,  'contrast': 1.081},    # Very high boost
-    '6': {'gamma': 1.65,    'brightness': 1.4,  'contrast': 1.121},    # Extreme boost
-    '7': {'gamma': 1.75,    'brightness': 1.5,  'contrast': 1.15},    # Maximum boost
-    '8': {'gamma': 1.7,     'brightness': 1.7,  'contrast': 1.35},    # Ultra boost
-    '9': {'gamma': 1.85,     'brightness': 1.8,  'contrast': 1.45},    # Maximum ultra boost
-    '0': {'gamma': 1.9,     'brightness': 1.9,  'contrast': 1.55},    # Extreme dark mode
-}
+REFRESH_RATE = CFG["refresh_rate"]
+SMOOTHING = CFG["smoothing"]
+ANALYSIS_RESOLUTION = (CFG["analysis_width"], CFG["analysis_height"])
+SHOW_HISTOGRAM = CFG["show_histogram"]
+SHOW_LUT_WINDOW = CFG["show_lut_window"]
+LUT_WIN_SIZE = CFG["lut_win_size"]
+LUT_SHOW_GRID = CFG["lut_show_grid"]
 
-# Manual mode adjustment step sizes
-ADJUSTMENT_STEP = 0.05  # Amount to change per keypress
-MIN_GAMMA = 0.5
-MAX_GAMMA = 3.0
-MIN_BRIGHTNESS = 0.5
-MAX_BRIGHTNESS = 1.5
-MIN_CONTRAST = 0.5
-MAX_CONTRAST = 2.0
-
-# Luma thresholds and corresponding gamma/contrast/brightness values
-LUMA_THRESHOLDS = [
-    (0.392, 1.0, 1.0, 1.0),    # ≥ 100/255: no boost
-    (0.275, 1.4, 1.0, 1.0),     # 70/255 ≤ luma < 100/255
-    (0.196, 1.6, 1.1, 1.15),     # 50/255 ≤ luma < 70/255
-    (0.137, 1.8, 1.1, 1.25),     # 35/255 ≤ luma < 50/255
-    (0.098, 2.0, 1.15, 1.35),     # 25/255 ≤ luma < 35/255
-    (0.059, 2.2, 1.2, 1.45),     # 15/255 ≤ luma < 25/255
-    (0.0,   2.4, 1.2, 1.55),     # < 15/255
-]
+ADJUSTMENT_STEP = CFG["adjustment_step"]
+MIN_GAMMA = CFG["min_gamma"]
+MAX_GAMMA = CFG["max_gamma"]
+MIN_BRIGHTNESS = CFG["min_brightness"]
+MAX_BRIGHTNESS = CFG["max_brightness"]
+MIN_CONTRAST = CFG["min_contrast"]
+MAX_CONTRAST = CFG["max_contrast"]
 
 # Current state
 current_gamma = 1.0
@@ -349,7 +482,10 @@ def manual_mode():
     print("="*60 + "\n")
 
     # Apply default preset
-    apply_preset('1')
+    if '1' in MANUAL_PRESETS:
+        apply_preset('1')
+    elif MANUAL_PRESETS:
+        apply_preset(next(iter(MANUAL_PRESETS)))
 
     # Setup key-down listener
     def on_key_press(event):
@@ -737,6 +873,7 @@ def main():
         time.sleep(2)
 
     print("Simple Luma Booster")
+    print(f"Config: {CONFIG_PATH}")
     print("Press Ctrl+C to stop\n")
 
     # Ask for mode selection
