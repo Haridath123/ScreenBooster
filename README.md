@@ -176,7 +176,7 @@ To prevent jarring adjustments, ScreenBooster uses:
 
 **Key Files:**
 - `main.py` (416 lines)
-- `version.json` (created retroactively)
+- Version history reconstructed later
 - `requirements.txt`
 
 ---
@@ -235,8 +235,7 @@ To prevent jarring adjustments, ScreenBooster uses:
 **Key Files:**
 - `main.py` (776 lines)
 - `setup.py` (version 2.1.0)
-- `screenbooster_profiles.json` (profile system)
-- `screenbooster_config.json` (global config)
+- Profile and global configuration files
 
 **Major Changes from V2:**
 - Expanded from 5 to 23 analysis zones
@@ -266,7 +265,7 @@ To prevent jarring adjustments, ScreenBooster uses:
 
 **Key Files:**
 - `main.py` (770 lines)
-- `version.json` (2.2.0)
+- Version metadata (2.2.0)
 - `ScreenBoosterV4.spec` → `ScreenBooster v2.2.0.spec`
 - `build.bat` and `build.ps1` (dual build scripts)
 - `release/` directory with packaged files
@@ -324,7 +323,7 @@ To prevent jarring adjustments, ScreenBooster uses:
 
 **Key Files:**
 - `main.py` (100 lines - simplified core)
-- `version.json` (2.3.1)
+- Version metadata (2.3.1)
 - Improved error handling throughout
 
 ---
@@ -429,7 +428,7 @@ To prevent jarring adjustments, ScreenBooster uses:
 - **Debug/Release Modes**: Console output for debugging
 - **Auto-packaging**: Creates release directory with all files
 - **Admin Manifest**: Automatic UAC elevation
-- **Version Tracking**: Semantic versioning in version.json
+- **Version Tracking**: Release versions are shown in the executable name
 
 ### Documentation
 - **Technical Reference**: Complete technical documentation
@@ -455,9 +454,7 @@ ScreenBooster vx.x.x/
 ├── main.spec                       # Alternative spec file
 ├── app.manifest                    # Admin privileges manifest
 ├── requirements.txt                # Python dependencies
-├── screenbooster_profiles.json     # Scene-specific settings
-├── screenbooster_config.json       # Global configuration
-├── version.json                    # Version information
+├── config.ini                      # Application settings
 ├── README.md                       # This file
 ├── BUILD_GUIDE.md                  # Build instructions
 ├── EXTREME_CUSTOMIZATION.md        # Advanced tuning guide
@@ -466,13 +463,11 @@ ScreenBooster vx.x.x/
 ├── teacher_email.md                # Academic use template
 ├── release/                        # Packaged release files
 │   ├── ScreenBooster.exe
-│   ├── screenbooster_profiles.json
-│   ├── screenbooster_config.json
+│   ├── config.ini
 │   ├── README.md
 │   ├── BUILD_GUIDE.md
 │   ├── EXTREME_CUSTOMIZATION.md
 │   ├── QUICK_START.md
-│   └── version.json
 └── debug_release/                  # Debug build output
     └── (same as release/)
 ```
@@ -493,31 +488,13 @@ ScreenBooster vx.x.x/
 - scene_settings_menu()        # Scene tuning UI
 ```
 
-**2. Profile System (screenbooster_profiles.json)**
-```json
-{
-  "game": {
-    "VERY_DARK": {"gamma": 8.0, "contrast": 3.0, "brightness": 1.2},
-    "BRIGHT": {"gamma": 1.0, "contrast": 1.0, "brightness": 1.0}
-  },
-  "movie": {
-    "VERY_DARK": {"gamma": 4.0, "contrast": 1.8, "brightness": 1.3},
-    "BRIGHT": {"gamma": 1.0, "contrast": 1.0, "brightness": 1.0}
-  }
-}
-```
+**2. Configuration (config.ini)**
 
-**3. Configuration (screenbooster_config.json)**
-```json
-{
-  "analysis_rate": 33,
-  "smoothing_factor": 0.1,
-  "safety_lock_enabled": true,
-  "default_profile": "game"
-}
-```
+The application creates `config.ini` beside the executable on first launch if it
+does not exist. It contains general analysis settings, display options, manual
+controls and presets, and automatic luminance thresholds.
 
-**4. Build System (build_exe.py)**
+**3. Build System (build_exe.py)**
 ```python
 # Key functions:
 - create_manifest()            # Generate admin manifest
@@ -610,34 +587,11 @@ python build_exe.py
 
 ## ⚙️ Configuration
 
-### Global Settings (screenbooster_config.json)
+### Settings (config.ini)
 
-```json
-{
-  "analysis_rate": 33,              // Analysis frequency (Hz)
-  "smoothing_factor": 0.1,         // Transition smoothing (0.0-1.0)
-  "safety_lock_enabled": true,      // Require Ctrl+Alt
-  "default_profile": "game",        // Default profile
-  "min_gamma": 0.5,                 // Minimum gamma value
-  "max_gamma": 10.0,               // Maximum gamma value
-  "min_contrast": 0.5,             // Minimum contrast
-  "max_contrast": 5.0,             // Maximum contrast
-  "min_brightness": 0.5,           // Minimum brightness
-  "max_brightness": 2.0            // Maximum brightness
-}
-```
-
-### Scene Profiles (screenbooster_profiles.json)
-
-**Game Profile (Aggressive):**
-- Higher gamma for dark scenes (8.0)
-- Higher contrast for visibility (3.0)
-- Optimized for competitive gaming
-
-**Movie Profile (Balanced):**
-- Moderate gamma for dark scenes (4.0)
-- Balanced contrast (1.8)
-- Optimized for cinematic viewing
+Edit `config.ini` to adjust refresh rate, smoothing, analysis resolution, display
+options, manual controls, presets, and automatic luminance thresholds. Changes
+are loaded when the application starts.
 
 ### Customization
 
@@ -658,16 +612,16 @@ For advanced customization, see `EXTREME_CUSTOMIZATION.md` which covers:
 - **Solution**: Right-click → Run as administrator
 
 **2. Flickering or rapid changes**
-- **Cause**: Smoothing factor too low
-- **Solution**: Increase smoothing_factor in config
+- **Cause**: Smoothing is too low
+- **Solution**: Increase `smoothing` in the `[General]` section of config.ini
 
 **3. Adjustments too weak/strong**
-- **Cause**: Profile values not suited to your content
-- **Solution**: Edit profile values in screenbooster_profiles.json
+- **Cause**: Preset or threshold values are not suited to your content
+- **Solution**: Adjust `ManualPresets` or `AutoThresholds` in config.ini
 
 **4. High CPU usage**
-- **Cause**: Analysis rate too high
-- **Solution**: Reduce analysis_rate in config
+- **Cause**: Screen analysis runs too frequently
+- **Solution**: Increase `refresh_rate` in the `[General]` section of config.ini
 
 **5. Application won't start**
 - **Cause**: Missing dependencies

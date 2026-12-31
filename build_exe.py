@@ -19,9 +19,7 @@ import os
 import sys
 import shutil
 import subprocess
-import json
 from pathlib import Path
-from datetime import datetime
 
 class ScreenBoosterBuilder:
     def __init__(self):
@@ -33,10 +31,7 @@ class ScreenBoosterBuilder:
         # Build configuration
         self.app_name = os.path.basename(os.path.dirname(os.path.abspath(__file__)))
         self.main_script = "main.py"
-        self.config_files = [
-            "screenbooster_profiles.json",
-            "screenbooster_config.json"
-        ]
+        self.config_files = ["config.ini"]
         self.doc_files = [
             "README.md",
             "EXTREME_CUSTOMIZATION.md",
@@ -145,8 +140,7 @@ a = Analysis(
     pathex=[r'{self.project_dir}'],
     binaries=[],
     datas=[
-        ('screenbooster_profiles.json', '.'),
-        ('screenbooster_config.json', '.')
+        ('config.ini', '.')
     ],
     hiddenimports=[
         'numpy',
@@ -155,7 +149,6 @@ a = Analysis(
         'PIL.ImageGrab',
         'keyboard',
         'ctypes',
-        'json',
         'os',
         'sys',
         'time',
@@ -282,18 +275,6 @@ exe = EXE(
             if (self.project_dir / doc_file).exists():
                 shutil.copy2(self.project_dir / doc_file, self.release_dir / doc_file)
         
-        # Create version info
-        version_info = {
-            "version": "4.0",
-            "build_date": datetime.now().isoformat(),
-            "build_type": "release",
-            "python_version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-            "files": [f.name for f in self.release_dir.iterdir()]
-        }
-        
-        with open(self.release_dir / "version.json", 'w') as f:
-            json.dump(version_info, f, indent=2)
-        
         # Create quick start guide
         quick_start = f"""# ScreenBooster V5 - Quick Start
 
@@ -328,8 +309,7 @@ python build_exe.py
 
 ## Files Included
 - ScreenBooster.exe - Main application (run as admin!)
-- screenbooster_profiles.json - Profile settings
-- screenbooster_config.json - Configuration
+- config.ini - Application settings
 - README.md - Complete documentation
 - EXTREME_CUSTOMIZATION.md - Advanced tuning
 - BUILD_GUIDE.md - Build instructions
@@ -341,9 +321,6 @@ python build_exe.py
 
 ## Support
 See README.md for detailed instructions and troubleshooting.
-
-Built: {version_info['build_date']}
-Version: {version_info['version']}
 """
         
         with open(self.release_dir / "QUICK_START.md", 'w', encoding='utf-8') as f:
