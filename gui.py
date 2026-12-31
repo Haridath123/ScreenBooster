@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QMenu, QStyle, QSizePolicy, QPlainTextEdit, QTextEdit,
 )
 from config_manager import (
-    APP_DIR, save_profile, delete_profile, save_thresholds, save_display_option,
+    APP_DIR, save_profile, delete_profile, save_thresholds,
+    save_display_option, save_general_settings,
 )
 
 WDA_EXCLUDEFROMCAPTURE = 0x00000011
@@ -330,6 +331,12 @@ class MainWindow(QWidget):
         self._save_timer.setInterval(300)
         self._save_timer.timeout.connect(self._flush_thresholds)
 
+        # Debounced auto-save for Refresh Rate & Smoothing in [General]
+        self._general_save_timer = QTimer(self)
+        self._general_save_timer.setSingleShot(True)
+        self._general_save_timer.setInterval(300)
+        self._general_save_timer.timeout.connect(self._flush_general_settings)
+
         self._build_ui()
         self._sync_thresholds_text(force=True)
         self._setup_tray()
@@ -504,11 +511,53 @@ class MainWindow(QWidget):
 
         root.addWidget(group, 0)
 
-        # --- Editable Auto Thresholds text panel (Auto Mode only) ---
+        # --- Auto Mode tuning + Editable Thresholds panel (Auto Mode only) ---
         self.thresholds_group = QGroupBox("Auto luma thresholds  (luma, gamma, brightness, contrast):")
         self.thresholds_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         t_layout = QVBoxLayout(self.thresholds_group)
         t_layout.setSpacing(6)
+
+        # Refresh rate (Hz) & Smoothing sliders
+        tuning_row = QHBoxLayout()
+        tuning_row.setSpacing(12)
+
+        init_hz = max(5, min(60, int(round(1.0 / max(1e-3, self.settings["refresh_rate"])))))
+        hz_col = QVBoxLayout()
+        hz_col.setSpacing(2)
+        hz_hdr = QHBoxLayout()
+        hz_hdr.addWidget(QLabel("<b>Refresh rate:</b>"))
+        self.hz_val_lbl = QLabel(f"{init_hz} Hz")
+        self.hz_val_lbl.setAlignment(Qt.AlignRight)
+        hz_hdr.addWidget(self.hz_val_lbl)
+        self.hz_slider = QSlider(Qt.Horizontal)
+        self.hz_slider.setRange(5, 60)
+        self.hz_slider.setValue(init_hz)
+        self.hz_slider.setTickPosition(QSlider.TicksBelow)
+        self.hz_slider.setTickInterval(10)
+        self.hz_slider.valueChanged.connect(self._on_auto_tuning_changed)
+        hz_col.addLayout(hz_hdr)
+        hz_col.addWidget(self.hz_slider)
+
+        init_smooth = max(5, min(90, int(round(self.settings["smoothing"] * 100))))
+        sm_col = QVBoxLayout()
+        sm_col.setSpacing(2)
+        sm_hdr = QHBoxLayout()
+        sm_hdr.addWidget(QLabel("<b>Smoothing:</b>"))
+        self.smooth_val_lbl = QLabel(f"{init_smooth / 100.0:.2f}")
+        self.smooth_val_lbl.setAlignment(Qt.AlignRight)
+        sm_hdr.addWidget(self.smooth_val_lbl)
+        self.smooth_slider = QSlider(Qt.Horizontal)
+        self.smooth_slider.setRange(5, 90)
+        self.smooth_slider.setValue(init_smooth)
+        self.smooth_slider.setTickPosition(QSlider.TicksBelow)
+        self.smooth_slider.setTickInterval(15)
+        self.smooth_slider.valueChanged.connect(self._on_auto_tuning_changed)
+        sm_col.addLayout(sm_hdr)
+        sm_col.addWidget(self.smooth_slider)
+
+        tuning_row.addLayout(hz_col, 1)
+        tuning_row.addLayout(sm_col, 1)
+        t_layout.addLayout(tuning_row)
 
         self.thresholds_edit = ThresholdsTextEdit()
         self.thresholds_edit.apply_requested.connect(self._apply_thresholds_text)
@@ -567,6 +616,22 @@ class MainWindow(QWidget):
         sld._fmt = fmt
         sld.valueChanged.connect(self._on_slider_changed)
         return sld, row
+
+    def _on_auto_tuning_changed(self):
+        hz = self.hz_slider.value()
+        refresh_rate = 1.0 / hz
+        smoothing = self.smooth_slider.value() / 100.0
+
+        self.hz_val_lbl.setText(f"{hz} Hz")
+        self.smooth_val_lbl.setText(f"{smoothing:.2f}")
+
+        self.settings["refresh_rate"] = refresh_rate
+        self.settings["smoothing"] = smoothing
+        self.engine.set_auto_tuning(refresh_rate, smoothing)
+        self._general_save_timer.start()
+
+    def _flush_general_settings(self):
+        save_general_settings(self.settings["refresh_rate"], self.settings["smoothing"])
 
     def _luma_to_slider_pos(self, luma_0_1):
         """Piecewise linear map across threshold knots so dark tiers have finer gradation."""
@@ -843,6 +908,9 @@ class MainWindow(QWidget):
         if self._save_timer.isActive():
             self._save_timer.stop()
             self._flush_thresholds()
+        if self._general_save_timer.isActive():
+            self._general_save_timer.stop()
+            self._flush_general_settings()
         self.timer.stop()
         self.hotkeys.unregister_all()
         self.engine.stop()

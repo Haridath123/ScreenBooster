@@ -146,6 +146,17 @@ def load_config():
     return settings, thresholds, profiles
 
 
+def save_general_settings(refresh_rate, smoothing):
+    """Persist refresh_rate (seconds) and smoothing under [General] in config.ini."""
+    cfg = _read_parser()
+    if not cfg.has_section("General"):
+        cfg.add_section("General")
+    cfg.set("General", "refresh_rate", f"{float(refresh_rate):.4f}")
+    cfg.set("General", "smoothing", f"{float(smoothing):.2f}")
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        cfg.write(f)
+
+
 def save_display_option(key, value):
     """Persist a single setting under [Display] in config.ini."""
     cfg = _read_parser()

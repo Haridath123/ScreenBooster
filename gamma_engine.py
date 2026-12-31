@@ -106,6 +106,12 @@ class GammaEngine:
             if mode == "manual":
                 self.luma_255 = None
 
+    def set_auto_tuning(self, refresh_rate, smoothing):
+        """Update auto-mode polling interval (seconds) and smoothing factor live."""
+        with self._lock:
+            self.refresh_rate = max(0.01, float(refresh_rate))
+            self.smoothing = max(0.05, min(0.95, float(smoothing)))
+
     def set_auto_paused(self, paused):
         with self._lock:
             self.auto_paused = bool(paused)
@@ -224,7 +230,7 @@ class GammaEngine:
             try:
                 self._camera = dxcam.create(output_color="RGB")
                 if self._camera is not None:
-                    self._camera.start(target_fps=30, video_mode=False)
+                    self._camera.start(target_fps=60, video_mode=False)
             except Exception:
                 self._camera = None
         elif not need_capture and self._camera is not None:
@@ -241,6 +247,8 @@ class GammaEngine:
                     mode = self.mode
                     paused = self.auto_paused
                     visible = self.ui_visible
+                    refresh_rate = self.refresh_rate
+                    smoothing = self.smoothing
                     ramp_lut_8 = (self.ramp_1d >> 8).astype(np.uint16)
 
                 need_capture = (mode == "auto") or visible
@@ -262,9 +270,9 @@ class GammaEngine:
                             self.current_tier_idx = tier_idx
                             if not paused:
                                 _, tg, tb, tc = self.thresholds[tier_idx]
-                                self.gamma += (tg - self.gamma) * self.smoothing
-                                self.contrast += (tc - self.contrast) * self.smoothing
-                                self.brightness += (tb - self.brightness) * self.smoothing
+                                self.gamma += (tg - self.gamma) * smoothing
+                                self.contrast += (tc - self.contrast) * smoothing
+                                self.brightness += (tb - self.brightness) * smoothing
                                 g, c, b = self.gamma, self.contrast, self.brightness
                             else:
                                 g = None
@@ -281,6 +289,6 @@ class GammaEngine:
                         with self._lock:
                             self.histogram = hist
 
-                time.sleep(self.refresh_rate)
+                time.sleep(refresh_rate)
         finally:
             self._ensure_camera(False)
