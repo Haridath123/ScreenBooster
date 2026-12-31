@@ -32,49 +32,43 @@ max_contrast = 2.0
 
 [AutoThresholds]
 # Format: luma_threshold (0.0-1.0), gamma, brightness, contrast
-tier_1 = 0.392, 1.0, 1.0,  1.0
-tier_2 = 0.275, 1.4, 1.0,  1.0
-tier_3 = 0.196, 1.6, 1.1,  1.15
-tier_4 = 0.137, 1.8, 1.1,  1.25
-tier_5 = 0.098, 2.0, 1.15, 1.35
-tier_6 = 0.059, 2.2, 1.2,  1.45
-tier_7 = 0.0,   2.4, 1.2,  1.55
+tier_1 = 0.392, 1.000, 1.000, 1.000
+tier_2 = 0.275, 1.100, 1.050, 1.110
+tier_3 = 0.196, 1.200, 1.100, 1.230
+tier_4 = 0.137, 1.300, 1.150, 1.380
+tier_5 = 0.098, 1.390, 1.180, 1.450
+tier_6 = 0.059, 1.560, 1.170, 1.500
+tier_7 = 0.000, 1.650, 1.190, 1.630
 
 [Profiles]
 # Format: name = gamma, brightness, contrast, hotkey
 Preset 1 = 1.00, 1.00, 1.00, 1
-Preset 2 = 1.10, 1.10, 1.00, 2
-Preset 3 = 1.20, 1.20, 1.00, 3
-Preset 4 = 1.30, 1.30, 1.05, 4
-Preset 5 = 1.50, 1.30, 1.081, 5
-Preset 6 = 1.65, 1.40, 1.121, 6
-Preset 7 = 1.75, 1.50, 1.15, 7
-Preset 8 = 1.70, 1.70, 1.35, 8
-Preset 9 = 1.85, 1.80, 1.45, 9
-Preset 0 = 1.90, 1.90, 1.55, 0
+Preset 2 = 1.10, 1.05, 1.11, 2
+Preset 3 = 1.20, 1.10, 1.23, 3
+Preset 4 = 1.30, 1.15, 1.38, 4
+Preset 5 = 1.39, 1.18, 1.45, 5
+Preset 6 = 1.56, 1.17, 1.50, 6
+Preset 7 = 1.65, 1.19, 1.63, 7
 """
 
 DEFAULT_PROFILES = {
-    "Preset 1": {"gamma": 1.0,  "brightness": 1.0, "contrast": 1.0,   "hotkey": "1"},
-    "Preset 2": {"gamma": 1.1,  "brightness": 1.1, "contrast": 1.0,   "hotkey": "2"},
-    "Preset 3": {"gamma": 1.2,  "brightness": 1.2, "contrast": 1.0,   "hotkey": "3"},
-    "Preset 4": {"gamma": 1.3,  "brightness": 1.3, "contrast": 1.05,  "hotkey": "4"},
-    "Preset 5": {"gamma": 1.5,  "brightness": 1.3, "contrast": 1.081, "hotkey": "5"},
-    "Preset 6": {"gamma": 1.65, "brightness": 1.4, "contrast": 1.121, "hotkey": "6"},
-    "Preset 7": {"gamma": 1.75, "brightness": 1.5, "contrast": 1.15,  "hotkey": "7"},
-    "Preset 8": {"gamma": 1.7,  "brightness": 1.7, "contrast": 1.35,  "hotkey": "8"},
-    "Preset 9": {"gamma": 1.85, "brightness": 1.8, "contrast": 1.45,  "hotkey": "9"},
-    "Preset 0": {"gamma": 1.9,  "brightness": 1.9, "contrast": 1.55,  "hotkey": "0"},
+    "Preset 1": {"gamma": 1.00, "brightness": 1.00, "contrast": 1.00, "hotkey": "1"},
+    "Preset 2": {"gamma": 1.10, "brightness": 1.05, "contrast": 1.11, "hotkey": "2"},
+    "Preset 3": {"gamma": 1.20, "brightness": 1.10, "contrast": 1.23, "hotkey": "3"},
+    "Preset 4": {"gamma": 1.30, "brightness": 1.15, "contrast": 1.38, "hotkey": "4"},
+    "Preset 5": {"gamma": 1.39, "brightness": 1.18, "contrast": 1.45, "hotkey": "5"},
+    "Preset 6": {"gamma": 1.56, "brightness": 1.17, "contrast": 1.50, "hotkey": "6"},
+    "Preset 7": {"gamma": 1.65, "brightness": 1.19, "contrast": 1.63, "hotkey": "7"},
 }
 
 DEFAULT_LUMA_THRESHOLDS = [
-    (0.392, 1.0, 1.0, 1.0),
-    (0.275, 1.4, 1.0, 1.0),
-    (0.196, 1.6, 1.1, 1.15),
-    (0.137, 1.8, 1.1, 1.25),
-    (0.098, 2.0, 1.15, 1.35),
-    (0.059, 2.2, 1.2, 1.45),
-    (0.0, 2.4, 1.2, 1.55),
+    (0.392, 1.00, 1.00, 1.00),
+    (0.275, 1.10, 1.05, 1.11),
+    (0.196, 1.20, 1.10, 1.23),
+    (0.137, 1.30, 1.15, 1.38),
+    (0.098, 1.39, 1.18, 1.45),
+    (0.059, 1.56, 1.17, 1.50),
+    (0.000, 1.65, 1.19, 1.63),
 ]
 
 
@@ -90,6 +84,12 @@ def _read_parser():
 
 def load_config():
     cfg = _read_parser()
+    dirty = False
+
+    # Remove legacy unused [ManualPresets] section from older config.ini files
+    if cfg.has_section("ManualPresets"):
+        cfg.remove_section("ManualPresets")
+        dirty = True
 
     settings = {
         "default_mode": cfg.get("General", "default_mode", fallback="auto").lower(),
@@ -136,7 +136,10 @@ def load_config():
         if not cfg.has_section("Profiles"):
             cfg.add_section("Profiles")
         for name, p in profiles.items():
-            cfg.set("Profiles", name, f"{p['gamma']}, {p['brightness']}, {p['contrast']}, {p['hotkey']}")
+            cfg.set("Profiles", name, f"{p['gamma']:.2f}, {p['brightness']:.2f}, {p['contrast']:.2f}, {p['hotkey']}")
+        dirty = True
+
+    if dirty:
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             cfg.write(f)
 

@@ -4,13 +4,13 @@ from ctypes import wintypes
 import os
 import sys
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, QPointF, Signal
+from PySide6.QtCore import Qt, QTimer, QPointF, QSize, Signal
 from PySide6.QtGui import (
     QPainter, QPen, QColor, QPolygonF, QIcon, QFont,
     QKeySequence, QAction, QTextCursor, QTextFormat,
 )
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel, QSlider,
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QGroupBox, QLabel, QSlider,
     QPushButton, QCheckBox, QComboBox, QLineEdit, QInputDialog,
     QSystemTrayIcon, QMenu, QStyle, QSizePolicy, QPlainTextEdit, QTextEdit,
 )
@@ -164,16 +164,22 @@ class LUTWidget(QWidget):
 
 
 class HistogramWidget(QWidget):
-    """Live screen luminance histogram (click to toggle log scale)."""
+    """Live screen luminance histogram (scales vertically & horizontally; click toggles log scale)."""
 
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(68)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMinimumHeight(68)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setToolTip("Live Screen Luminance Histogram (click to toggle Log scale)")
         self.hist = np.zeros(256, dtype=np.float32)
         self.log_scale = False
         self.luma_text = "Manual"
+
+    def sizeHint(self):
+        return QSize(420, 68)
+
+    def minimumSizeHint(self):
+        return QSize(200, 68)
 
     def mousePressEvent(self, event):
         self.log_scale = not self.log_scale
@@ -309,7 +315,7 @@ class MainWindow(QWidget):
         self._build_luma_knots()
 
         self.setWindowTitle("ScreenBooster")
-        self.setFixedWidth(440)
+        self.setMinimumWidth(440)
 
         icon_file = _resource_path("icon.ico")
         if os.path.exists(icon_file):
@@ -327,7 +333,7 @@ class MainWindow(QWidget):
         self._build_ui()
         self._sync_thresholds_text(force=True)
         self._setup_tray()
-        self._sync_mode_ui()
+        self._sync_mode_ui(preserve_size=False)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll_engine)
@@ -390,6 +396,7 @@ class MainWindow(QWidget):
         root.setSpacing(8)
 
         group = QGroupBox("Color adjustment:")
+        group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         g_layout = QVBoxLayout(group)
         g_layout.setSpacing(8)
 
@@ -466,14 +473,13 @@ class MainWindow(QWidget):
         mid_row.addWidget(self.chk_on_top)
         g_layout.addLayout(mid_row)
 
-        # Profiles & Hotkey row
-        prof_labels = QHBoxLayout()
-        prof_labels.addWidget(QLabel("Color profiles:"), 2)
-        prof_labels.addWidget(QLabel("Hot-key:"), 1)
-        prof_labels.addStretch(1)
-        g_layout.addLayout(prof_labels)
+        # Profiles & Hotkey grid (keeps labels aligned as window widens)
+        prof_grid = QGridLayout()
+        prof_grid.setHorizontalSpacing(6)
+        prof_grid.setVerticalSpacing(2)
+        prof_grid.addWidget(QLabel("Color profiles:"), 0, 0)
+        prof_grid.addWidget(QLabel("Hot-key:"), 0, 1)
 
-        prof_row = QHBoxLayout()
         self.combo_profiles = QComboBox()
         self.combo_profiles.addItems(list(self.profiles.keys()))
         first_name = self.combo_profiles.currentText()
@@ -486,16 +492,21 @@ class MainWindow(QWidget):
         self.btn_delete = QPushButton("Delete")
         self.btn_delete.clicked.connect(self._on_delete_profile)
 
-        prof_row.addWidget(self.combo_profiles, 2)
-        prof_row.addWidget(self.edit_hotkey, 1)
-        prof_row.addWidget(self.btn_save)
-        prof_row.addWidget(self.btn_delete)
-        g_layout.addLayout(prof_row)
+        prof_grid.addWidget(self.combo_profiles, 1, 0)
+        prof_grid.addWidget(self.edit_hotkey, 1, 1)
+        prof_grid.addWidget(self.btn_save, 1, 2)
+        prof_grid.addWidget(self.btn_delete, 1, 3)
+        prof_grid.setColumnStretch(0, 2)
+        prof_grid.setColumnStretch(1, 1)
+        prof_grid.setColumnStretch(2, 0)
+        prof_grid.setColumnStretch(3, 0)
+        g_layout.addLayout(prof_grid)
 
-        root.addWidget(group)
+        root.addWidget(group, 0)
 
         # --- Editable Auto Thresholds text panel (Auto Mode only) ---
         self.thresholds_group = QGroupBox("Auto luma thresholds  (luma, gamma, brightness, contrast):")
+        self.thresholds_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         t_layout = QVBoxLayout(self.thresholds_group)
         t_layout.setSpacing(6)
 
@@ -514,10 +525,11 @@ class MainWindow(QWidget):
         t_btn_row.addWidget(self.btn_apply_thresholds)
         t_layout.addLayout(t_btn_row)
 
-        root.addWidget(self.thresholds_group)
+        root.addWidget(self.thresholds_group, 0)
 
+        # --- Bottom live luminance histogram (sole vertical stretch target) ---
         self.hist_widget = HistogramWidget()
-        root.addWidget(self.hist_widget)
+        root.addWidget(self.hist_widget, 1)
 
         footer = QHBoxLayout()
         self.btn_exit = QPushButton("Exit")
@@ -526,6 +538,7 @@ class MainWindow(QWidget):
         ver_label = QLabel("ScreenBooster v3.0.0\nAuto / Manual Luma Utility")
         ver_label.setAlignment(Qt.AlignCenter)
         ver_label.setStyleSheet("color: #666; font-size: 11px;")
+        ver_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
 
         self.btn_hide = QPushButton("Hide")
         self.btn_hide.clicked.connect(self._on_hide)
@@ -535,7 +548,7 @@ class MainWindow(QWidget):
         footer.addWidget(ver_label)
         footer.addStretch(1)
         footer.addWidget(self.btn_hide)
-        root.addLayout(footer)
+        root.addLayout(footer, 0)
 
     def _make_slider(self, title, vmin, vmax, vinit, fmt):
         row = QHBoxLayout()
@@ -688,7 +701,10 @@ class MainWindow(QWidget):
             self._set_sliders(g, b, c)
         self._sync_mode_ui()
 
-    def _sync_mode_ui(self):
+    def _sync_mode_ui(self, preserve_size=True):
+        prev_w = self.width()
+        prev_hist_h = max(self.hist_widget.minimumHeight(), self.hist_widget.height())
+
         is_manual = self.engine.mode == "manual"
         is_paused = (not is_manual) and self.engine.auto_paused
 
@@ -710,7 +726,17 @@ class MainWindow(QWidget):
         self.btn_reset.setEnabled(sliders_editable)
 
         self._refresh_profile_hotkeys()
-        self.adjustSize()
+
+        layout = self.layout()
+        if layout is not None and not self.isMaximized():
+            layout.invalidate()
+            layout.activate()
+            base_h = layout.sizeHint().height()
+            if preserve_size:
+                extra_hist_h = max(0, prev_hist_h - self.hist_widget.sizeHint().height())
+                self.resize(max(self.minimumWidth(), prev_w), base_h + extra_hist_h)
+            else:
+                self.resize(max(440, self.minimumWidth()), base_h)
 
     def _refresh_profile_hotkeys(self):
         allow_bare_digits = (
