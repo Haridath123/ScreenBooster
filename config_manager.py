@@ -20,6 +20,7 @@ smoothing = 0.35
 
 [Display]
 lut_show_grid = false
+always_on_top = false
 
 [ManualControls]
 min_gamma = 0.5
@@ -68,7 +69,7 @@ DEFAULT_PROFILES = {
 
 DEFAULT_LUMA_THRESHOLDS = [
     (0.392, 1.0, 1.0, 1.0),
-    (0.275, 1.4, 1.3, 1.0),
+    (0.275, 1.4, 1.0, 1.0),
     (0.196, 1.6, 1.1, 1.15),
     (0.137, 1.8, 1.1, 1.25),
     (0.098, 2.0, 1.15, 1.35),
@@ -95,6 +96,7 @@ def load_config():
         "refresh_rate": cfg.getfloat("General", "refresh_rate", fallback=0.033),
         "smoothing": cfg.getfloat("General", "smoothing", fallback=0.35),
         "lut_show_grid": cfg.getboolean("Display", "lut_show_grid", fallback=False),
+        "always_on_top": cfg.getboolean("Display", "always_on_top", fallback=False),
         "min_gamma": cfg.getfloat("ManualControls", "min_gamma", fallback=0.5),
         "max_gamma": cfg.getfloat("ManualControls", "max_gamma", fallback=3.0),
         "min_brightness": cfg.getfloat("ManualControls", "min_brightness", fallback=0.5),
@@ -139,6 +141,16 @@ def load_config():
             cfg.write(f)
 
     return settings, thresholds, profiles
+
+
+def save_display_option(key, value):
+    """Persist a single setting under [Display] in config.ini."""
+    cfg = _read_parser()
+    if not cfg.has_section("Display"):
+        cfg.add_section("Display")
+    cfg.set("Display", key, str(value))
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        cfg.write(f)
 
 
 def save_thresholds(thresholds):

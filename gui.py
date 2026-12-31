@@ -1,4 +1,6 @@
 import ast
+import ctypes
+from ctypes import wintypes
 import os
 import sys
 import numpy as np
@@ -9,10 +11,32 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel, QSlider,
-    QPushButton, QComboBox, QLineEdit, QInputDialog, QSystemTrayIcon,
-    QMenu, QStyle, QSizePolicy, QPlainTextEdit, QTextEdit,
+    QPushButton, QCheckBox, QComboBox, QLineEdit, QInputDialog,
+    QSystemTrayIcon, QMenu, QStyle, QSizePolicy, QPlainTextEdit, QTextEdit,
 )
-from config_manager import APP_DIR, save_profile, delete_profile, save_thresholds
+from config_manager import (
+    APP_DIR, save_profile, delete_profile, save_thresholds, save_display_option,
+)
+
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
+HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+SWP_NOMOVE = 0x0002
+SWP_NOSIZE = 0x0001
+SWP_NOACTIVATE = 0x0010
+
+if sys.platform == "win32":
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+    _user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+    _user32.SetWindowPos.argtypes = [
+        wintypes.HWND, wintypes.HWND,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.UINT,
+    ]
+    _user32.SetWindowPos.restype = wintypes.BOOL
+else:
+    _user32 = None
 
 
 def _resource_path(filename):
@@ -278,6 +302,8 @@ class MainWindow(QWidget):
         self._text_matches_engine = True
         self._last_ramp_ver = -1
         self._active_tier_idx = 0
+        self._affinity_hwnd = None
+        self._always_on_top = bool(self.settings.get("always_on_top", False))
 
         self._luma_knots = []
         self._build_luma_knots()
@@ -307,6 +333,53 @@ class MainWindow(QWidget):
         self.timer.timeout.connect(self._poll_engine)
         self.timer.start(33)
 
+    def _apply_capture_exclusion(self):
+        """Exclude this window from OS screen capture so DXCAM samples behind it."""
+        if _user32 is None:
+            return
+        hwnd = int(self.winId())
+        if not hwnd or hwnd == self._affinity_hwnd:
+            return
+        ok = _user32.SetWindowDisplayAffinity(wintypes.HWND(hwnd), WDA_EXCLUDEFROMCAPTURE)
+        if ok:
+            self._affinity_hwnd = hwnd
+        else:
+            err = ctypes.get_last_error()
+            print(f"Warning: SetWindowDisplayAffinity failed (WinError {err}).")
+
+    def _apply_always_on_top(self, enabled):
+        """Toggle topmost Z-order via SetWindowPos so HWND and capture exclusion stay intact."""
+        self._always_on_top = bool(enabled)
+        if _user32 is not None:
+            hwnd = int(self.winId())
+            if hwnd:
+                insert_after = wintypes.HWND(HWND_TOPMOST if self._always_on_top else HWND_NOTOPMOST)
+                ok = _user32.SetWindowPos(
+                    wintypes.HWND(hwnd),
+                    insert_after,
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )
+                if not ok:
+                    err = ctypes.get_last_error()
+                    print(f"Warning: SetWindowPos failed (WinError {err}).")
+        else:
+            was_visible = self.isVisible()
+            self.setWindowFlag(Qt.WindowStaysOnTopHint, self._always_on_top)
+            if was_visible:
+                self.show()
+
+    def _on_toggle_on_top(self, checked):
+        self._apply_always_on_top(checked)
+        self.settings["always_on_top"] = bool(checked)
+        save_display_option("always_on_top", "true" if checked else "false")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._apply_capture_exclusion()
+        if self._always_on_top:
+            self._apply_always_on_top(True)
+
     def _build_luma_knots(self):
         thresh_vals = sorted(t[0] for t in self.engine.get_thresholds())
         self._luma_knots = thresh_vals + [1.0]
@@ -330,7 +403,7 @@ class MainWindow(QWidget):
         )
         self.bright_slider, self.bright_lbl = self._make_slider(
             "Brightness:", self.settings["min_brightness"], self.settings["max_brightness"], 1.0,
-            lambda v: f"{int(round((v - 1.0) * 100))}%"
+            lambda v: f"{v:.2f}"
         )
         self.contrast_slider, self.contrast_lbl = self._make_slider(
             "Contrast:", self.settings["min_contrast"], self.settings["max_contrast"], 1.0,
@@ -371,7 +444,7 @@ class MainWindow(QWidget):
         top_row.addWidget(self.lut_widget, 0, Qt.AlignTop)
         g_layout.addLayout(top_row)
 
-        # Middle row: Reset + Mode toggle + Pause (Auto Mode only)
+        # Middle row: Reset + Mode toggle + Pause (Auto Mode only) + Stay on top
         mid_row = QHBoxLayout()
         self.btn_reset = QPushButton("Reset")
         self.btn_reset.clicked.connect(self._on_reset)
@@ -382,10 +455,15 @@ class MainWindow(QWidget):
         self.btn_pause.setCheckable(True)
         self.btn_pause.clicked.connect(self._on_toggle_pause)
 
+        self.chk_on_top = QCheckBox("Stay on top")
+        self.chk_on_top.setChecked(self._always_on_top)
+        self.chk_on_top.toggled.connect(self._on_toggle_on_top)
+
         mid_row.addWidget(self.btn_reset)
         mid_row.addWidget(self.btn_mode)
         mid_row.addWidget(self.btn_pause)
         mid_row.addStretch(1)
+        mid_row.addWidget(self.chk_on_top)
         g_layout.addLayout(mid_row)
 
         # Profiles & Hotkey row
