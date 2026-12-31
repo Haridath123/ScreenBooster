@@ -22,24 +22,32 @@ VK_MAP = {
 
 
 def parse_hotkey(hotkey_str):
-    """Parse 'Ctrl+Alt+1' into (modifiers, vk). Returns None if invalid/None."""
+    """Parse 'Ctrl+Alt+1' or '1' into (modifiers, vk, is_bare_digit)."""
     if not hotkey_str or hotkey_str.strip().lower() == "none":
         return None
     mods = MOD_NOREPEAT
+    has_modifier = False
     vk = None
     for part in hotkey_str.replace(" ", "").split("+"):
         up = part.upper()
         if up in ("CTRL", "CONTROL"):
             mods |= MOD_CONTROL
+            has_modifier = True
         elif up == "ALT":
             mods |= MOD_ALT
+            has_modifier = True
         elif up == "SHIFT":
             mods |= MOD_SHIFT
+            has_modifier = True
         elif up in ("WIN", "META"):
             mods |= MOD_WIN
+            has_modifier = True
         elif up in VK_MAP:
             vk = VK_MAP[up]
-    return (mods, vk) if vk is not None else None
+    if vk is None:
+        return None
+    is_bare_digit = (not has_modifier) and (0x30 <= vk <= 0x39)
+    return mods, vk, is_bare_digit
 
 
 class WinHotkeyManager(QAbstractNativeEventFilter):
@@ -48,8 +56,7 @@ class WinHotkeyManager(QAbstractNativeEventFilter):
     def __init__(self):
         super().__init__()
         self._callbacks = {}
-        self._manual_ids = []
-        self._profile_ids = []
+        self._registered_ids = []
         self._next_id = 100
 
     def nativeEventFilter(self, event_type, message):
@@ -62,42 +69,24 @@ class WinHotkeyManager(QAbstractNativeEventFilter):
                 return True, 0
         return False, 0
 
-    def _register(self, mods, vk, callback):
-        hk_id = self._next_id
-        self._next_id += 1
-        if user32.RegisterHotKey(None, hk_id, mods, vk):
-            self._callbacks[hk_id] = callback
-            return hk_id
-        return None
-
-    def _unregister_list(self, id_list):
-        for hk_id in id_list:
-            user32.UnregisterHotKey(None, hk_id)
-            self._callbacks.pop(hk_id, None)
-        id_list.clear()
-
-    def set_manual_number_keys(self, enabled, on_preset):
-        """Register bare top-row 1-0 ONLY when Manual mode is active."""
-        self._unregister_list(self._manual_ids)
-        if not enabled:
-            return
-        for digit in "1234567890":
-            vk = 0x30 + int(digit)
-            hk_id = self._register(MOD_NOREPEAT, vk, lambda d=digit: on_preset(d))
-            if hk_id is not None:
-                self._manual_ids.append(hk_id)
-
-    def set_profile_hotkeys(self, profiles, on_profile):
-        """Register global hotkeys for saved profiles."""
-        self._unregister_list(self._profile_ids)
+    def set_profile_hotkeys(self, profiles, manual_mode_active, on_profile):
+        """Register profile hotkeys. Bare 0-9 keys only register when Manual Mode is active."""
+        self.unregister_all()
         for name, data in profiles.items():
             parsed = parse_hotkey(data.get("hotkey", "None"))
-            if parsed:
-                mods, vk = parsed
-                hk_id = self._register(mods, vk, lambda n=name: on_profile(n))
-                if hk_id is not None:
-                    self._profile_ids.append(hk_id)
+            if not parsed:
+                continue
+            mods, vk, is_bare_digit = parsed
+            if is_bare_digit and not manual_mode_active:
+                continue
+            hk_id = self._next_id
+            self._next_id += 1
+            if user32.RegisterHotKey(None, hk_id, mods, vk):
+                self._callbacks[hk_id] = lambda n=name: on_profile(n)
+                self._registered_ids.append(hk_id)
 
     def unregister_all(self):
-        self._unregister_list(self._manual_ids)
-        self._unregister_list(self._profile_ids)
+        for hk_id in self._registered_ids:
+            user32.UnregisterHotKey(None, hk_id)
+            self._callbacks.pop(hk_id, None)
+        self._registered_ids.clear()

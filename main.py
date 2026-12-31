@@ -7,7 +7,7 @@ from gui import MainWindow
 
 
 def main():
-    settings, presets, thresholds, profiles = load_config()
+    settings, thresholds, profiles = load_config()
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
@@ -18,7 +18,7 @@ def main():
     engine = GammaEngine(settings, thresholds)
     engine.start()
 
-    window = MainWindow(engine, hotkeys, settings, presets, profiles)
+    window = MainWindow(engine, hotkeys, settings, profiles)
     window.show()
 
     exit_code = app.exec()

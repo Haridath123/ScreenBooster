@@ -24,15 +24,18 @@ _X_NORM = np.linspace(0.0, 1.0, 256, dtype=np.float32)
 
 
 def compute_ramp_1d(gamma, contrast, brightness):
-    """Vectorized 256-entry 16-bit gamma ramp matching ScreenBooster's exact math."""
-    n = np.maximum(0.0, _X_NORM * float(brightness))
-    g = np.power(n, 1.0 / max(0.05, float(gamma)))
+    """Vectorized 256-entry 16-bit LUT matching Gamma Panel (Gamma -> Contrast -> Vertical Brightness)."""
+    # 1. Gamma curve
+    g = np.power(_X_NORM, 1.0 / max(0.05, float(gamma)))
 
+    # 2. Contrast (slope around 0.5 midpoint)
     if contrast != 1.0:
-        g = np.clip((g - 0.5) * float(contrast) + 0.5, 0.0, 1.0)
-        if contrast > 1.0:
-            hi = g > 0.7
-            g[hi] = np.minimum(1.0, g[hi] + (g[hi] - 0.7) * 0.2)
+        g = (g - 0.5) * float(contrast) + 0.5
+
+    # 3. Brightness (true vertical offset; 1.0 = 0% shift)
+    offset = float(brightness) - 1.0
+    if offset != 0.0:
+        g = g + offset
 
     g = np.clip(g, 0.0, 1.0)
     return (g * 65535.0).astype(np.uint16)

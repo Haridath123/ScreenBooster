@@ -25,7 +25,7 @@ class LUTWidget(QWidget):
         self.setFixedSize(165, 165)
         self.show_grid = show_grid
         self.ramp = np.linspace(0, 65535, 256, dtype=np.uint16)
-        self.header_text = "LUT: 1.00"
+        self.header_text = "G:1.00 B:1.00 C:1.00"
 
     def update_lut(self, ramp_1d, gamma, brightness, contrast):
         self.ramp = ramp_1d
@@ -140,12 +140,11 @@ class HotkeyEdit(QLineEdit):
 
 
 class MainWindow(QWidget):
-    def __init__(self, engine, hotkeys, settings, presets, profiles):
+    def __init__(self, engine, hotkeys, settings, profiles):
         super().__init__()
         self.engine = engine
         self.hotkeys = hotkeys
         self.settings = settings
-        self.presets = presets
         self.profiles = profiles
         self._updating_sliders = False
         self._last_ramp_ver = -1
@@ -163,7 +162,6 @@ class MainWindow(QWidget):
         self._build_ui()
         self._setup_tray()
         self._sync_mode_ui()
-        self._refresh_profile_hotkeys()
 
         # 30 FPS UI poll timer (pauses completely when hidden)
         self.timer = QTimer(self)
@@ -232,9 +230,11 @@ class MainWindow(QWidget):
         prof_row = QHBoxLayout()
         self.combo_profiles = QComboBox()
         self.combo_profiles.addItems(list(self.profiles.keys()))
+        first_name = self.combo_profiles.currentText()
+        first_hk = self.profiles.get(first_name, {}).get("hotkey", "None")
+        self.edit_hotkey = HotkeyEdit(first_hk)
         self.combo_profiles.currentTextChanged.connect(self._on_profile_selected)
 
-        self.edit_hotkey = HotkeyEdit("None")
         self.btn_save = QPushButton("Save as...")
         self.btn_save.clicked.connect(self._on_save_profile)
         self.btn_delete = QPushButton("Delete")
@@ -340,22 +340,26 @@ class MainWindow(QWidget):
         is_manual = self.engine.mode == "manual"
         self.btn_mode.setChecked(is_manual)
         self.btn_mode.setText("Mode: Manual (1-0 Active)" if is_manual else "Mode: Auto")
-        self.hotkeys.set_manual_number_keys(is_manual, self._apply_preset)
+        self._refresh_profile_hotkeys()
 
-    def _apply_preset(self, digit):
-        p = self.presets.get(digit)
-        if not p:
-            return
-        self._set_sliders(p["gamma"], p["brightness"], p["contrast"])
-        self.engine.set_manual_values(p["gamma"], p["brightness"], p["contrast"])
+    def _refresh_profile_hotkeys(self):
+        is_manual = self.engine.mode == "manual"
+        self.hotkeys.set_profile_hotkeys(self.profiles, is_manual, self._on_profile_hotkey)
+
+    def _on_profile_hotkey(self, name):
+        self.combo_profiles.blockSignals(True)
+        self.combo_profiles.setCurrentText(name)
+        self.combo_profiles.blockSignals(False)
+        self._on_profile_selected(name)
 
     def _on_profile_selected(self, name):
         prof = self.profiles.get(name)
         if not prof:
             return
         self.edit_hotkey.setText(prof.get("hotkey", "None"))
-        self.engine.set_mode("manual")
-        self._sync_mode_ui()
+        if self.engine.mode != "manual":
+            self.engine.set_mode("manual")
+            self._sync_mode_ui()
         self._set_sliders(prof["gamma"], prof["brightness"], prof["contrast"])
         self.engine.set_manual_values(prof["gamma"], prof["brightness"], prof["contrast"])
 
@@ -387,9 +391,6 @@ class MainWindow(QWidget):
         if idx >= 0:
             self.combo_profiles.removeItem(idx)
         self._refresh_profile_hotkeys()
-
-    def _refresh_profile_hotkeys(self):
-        self.hotkeys.set_profile_hotkeys(self.profiles, self._on_profile_selected)
 
     def _poll_engine(self):
         g, b, c, ramp, ver, luma_255, hist, mode = self.engine.get_snapshot()
