@@ -25,7 +25,7 @@ lut_show_grid = false
 min_gamma = 0.5
 max_gamma = 3.0
 min_brightness = 0.5
-max_brightness = 1.5
+max_brightness = 2.0
 min_contrast = 0.5
 max_contrast = 2.0
 
@@ -68,7 +68,7 @@ DEFAULT_PROFILES = {
 
 DEFAULT_LUMA_THRESHOLDS = [
     (0.392, 1.0, 1.0, 1.0),
-    (0.275, 1.4, 1.0, 1.0),
+    (0.275, 1.4, 1.3, 1.0),
     (0.196, 1.6, 1.1, 1.15),
     (0.137, 1.8, 1.1, 1.25),
     (0.098, 2.0, 1.15, 1.35),
@@ -129,7 +129,6 @@ def load_config():
                 except ValueError:
                     pass
 
-    # If upgrading from an older config.ini without [Profiles], seed Preset 1-0 automatically
     if not profiles or list(profiles.keys()) == ["Default"]:
         profiles = {k: v.copy() for k, v in DEFAULT_PROFILES.items()}
         if not cfg.has_section("Profiles"):
@@ -140,6 +139,19 @@ def load_config():
             cfg.write(f)
 
     return settings, thresholds, profiles
+
+
+def save_thresholds(thresholds):
+    """Persist [AutoThresholds] (sorted highest to lowest) to config.ini."""
+    cfg = _read_parser()
+    if cfg.has_section("AutoThresholds"):
+        cfg.remove_section("AutoThresholds")
+    cfg.add_section("AutoThresholds")
+    ordered = sorted(thresholds, key=lambda t: t[0], reverse=True)
+    for idx, (thresh, g, b, c) in enumerate(ordered, start=1):
+        cfg.set("AutoThresholds", f"tier_{idx}", f"{thresh:.3f}, {g:.3f}, {b:.3f}, {c:.3f}")
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        cfg.write(f)
 
 
 def save_profile(name, gamma, brightness, contrast, hotkey="None"):

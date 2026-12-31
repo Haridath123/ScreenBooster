@@ -25,14 +25,11 @@ _X_NORM = np.linspace(0.0, 1.0, 256, dtype=np.float32)
 
 def compute_ramp_1d(gamma, contrast, brightness):
     """Vectorized 256-entry 16-bit LUT matching Gamma Panel (Gamma -> Contrast -> Vertical Brightness)."""
-    # 1. Gamma curve
     g = np.power(_X_NORM, 1.0 / max(0.05, float(gamma)))
 
-    # 2. Contrast (slope around 0.5 midpoint)
     if contrast != 1.0:
         g = (g - 0.5) * float(contrast) + 0.5
 
-    # 3. Brightness (true vertical offset; 1.0 = 0% shift)
     offset = float(brightness) - 1.0
     if offset != 0.0:
         g = g + offset
@@ -66,12 +63,14 @@ class GammaEngine:
     def __init__(self, settings, thresholds):
         self.refresh_rate = settings["refresh_rate"]
         self.smoothing = settings["smoothing"]
-        self.thresholds = thresholds
+        self.thresholds = list(thresholds)
 
         self._lock = threading.Lock()
         self._monitors = enumerate_monitors()
 
         self.mode = settings["default_mode"] if settings["default_mode"] in ("auto", "manual") else "auto"
+        self.auto_paused = False
+        self.current_tier_idx = 0
         self.ui_visible = True
         self.running = False
 
@@ -103,8 +102,61 @@ class GammaEngine:
     def set_mode(self, mode):
         with self._lock:
             self.mode = mode
+            self.auto_paused = False
             if mode == "manual":
                 self.luma_255 = None
+
+    def set_auto_paused(self, paused):
+        with self._lock:
+            self.auto_paused = bool(paused)
+            tier_idx = min(self.current_tier_idx, len(self.thresholds) - 1)
+            _, g, b, c = self.thresholds[tier_idx]
+            if self.auto_paused:
+                self.gamma = g
+                self.brightness = b
+                self.contrast = c
+        if paused:
+            self._apply_hardware(g, c, b, force=True)
+        return tier_idx, g, b, c
+
+    def update_tier(self, tier_idx, gamma, brightness, contrast):
+        with self._lock:
+            if 0 <= tier_idx < len(self.thresholds):
+                thresh = self.thresholds[tier_idx][0]
+                self.thresholds[tier_idx] = (thresh, float(gamma), float(brightness), float(contrast))
+            self.gamma = float(gamma)
+            self.brightness = float(brightness)
+            self.contrast = float(contrast)
+        self._apply_hardware(gamma, contrast, brightness)
+
+    def set_thresholds(self, thresholds):
+        """Replace all auto luma tiers safely (sorted highest to lowest)."""
+        ordered = sorted(
+            [(float(t), float(g), float(b), float(c)) for t, g, b, c in thresholds],
+            key=lambda row: row[0],
+            reverse=True,
+        )
+        if not ordered:
+            return None
+        with self._lock:
+            self.thresholds = ordered
+            luma_0_1 = (self.luma_255 / 255.0) if self.luma_255 is not None else 1.0
+            tier_idx = self._get_tier_index(luma_0_1)
+            self.current_tier_idx = tier_idx
+            paused = self.auto_paused
+            mode = self.mode
+            _, g, b, c = self.thresholds[tier_idx]
+            if mode == "auto" and paused:
+                self.gamma = g
+                self.brightness = b
+                self.contrast = c
+        if mode == "auto" and paused:
+            self._apply_hardware(g, c, b, force=True)
+        return tier_idx, g, b, c
+
+    def get_thresholds(self):
+        with self._lock:
+            return list(self.thresholds)
 
     def set_ui_visible(self, visible):
         with self._lock:
@@ -131,13 +183,15 @@ class GammaEngine:
                 self.luma_255,
                 self.histogram.copy(),
                 self.mode,
+                self.auto_paused,
+                self.current_tier_idx,
             )
 
-    def _get_target_settings(self, luma):
-        for threshold, gamma, brightness, contrast in self.thresholds:
+    def _get_tier_index(self, luma):
+        for idx, (threshold, _, _, _) in enumerate(self.thresholds):
             if luma >= threshold:
-                return gamma, contrast, brightness
-        return 2.4, 1.55, 1.2
+                return idx
+        return len(self.thresholds) - 1
 
     def _apply_hardware(self, gamma, contrast, brightness, force=False):
         if not force and self._last_applied[0] is not None:
@@ -185,6 +239,7 @@ class GammaEngine:
             while self.running:
                 with self._lock:
                     mode = self.mode
+                    paused = self.auto_paused
                     visible = self.ui_visible
                     ramp_lut_8 = (self.ramp_1d >> 8).astype(np.uint16)
 
@@ -197,19 +252,24 @@ class GammaEngine:
 
                 frame = self._camera.get_latest_frame()
                 if frame is not None:
-                    # 4x stride downsample keeps CPU tiny while staying accurate
                     sub = frame[::4, ::4]
 
                     if mode == "auto":
                         luma = float(np.mean(sub)) / 255.0
-                        tg, tc, tb = self._get_target_settings(luma)
                         with self._lock:
-                            self.gamma += (tg - self.gamma) * self.smoothing
-                            self.contrast += (tc - self.contrast) * self.smoothing
-                            self.brightness += (tb - self.brightness) * self.smoothing
                             self.luma_255 = luma * 255.0
-                            g, c, b = self.gamma, self.contrast, self.brightness
-                        self._apply_hardware(g, c, b)
+                            tier_idx = self._get_tier_index(luma)
+                            self.current_tier_idx = tier_idx
+                            if not paused:
+                                _, tg, tb, tc = self.thresholds[tier_idx]
+                                self.gamma += (tg - self.gamma) * self.smoothing
+                                self.contrast += (tc - self.contrast) * self.smoothing
+                                self.brightness += (tb - self.brightness) * self.smoothing
+                                g, c, b = self.gamma, self.contrast, self.brightness
+                            else:
+                                g = None
+                        if g is not None:
+                            self._apply_hardware(g, c, b)
 
                     if visible:
                         luma_px = (
